@@ -215,7 +215,31 @@ func (builder *recordBuilder) build(quest *questiedb.Quest) (Record, error) {
 		builder.gaps[quest.ID] = reason
 	}
 	record.Coords = coords
+	startsFromItem, err := builder.startsFromDroppedItem(quest)
+	if err != nil {
+		return Record{}, err
+	}
+	record.StartsFromItem = startsFromItem
 	return record, nil
+}
+
+// startsFromDroppedItem reports a quest whose only start is looting an item
+// that drops from an NPC or object. Quests that also start from an NPC or a
+// world object are not item-drop quests.
+func (builder *recordBuilder) startsFromDroppedItem(quest *questiedb.Quest) (bool, error) {
+	if len(quest.StartedBy.NPCs) > 0 || len(quest.StartedBy.Objects) > 0 {
+		return false, nil
+	}
+	for _, itemID := range uniqueSorted(quest.StartedBy.Items) {
+		item, err := builder.artifact.Item(itemID)
+		if err != nil {
+			return false, err
+		}
+		if item != nil && (len(item.NPCDrops) > 0 || len(item.ObjectDrops) > 0) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (builder *recordBuilder) resolveStarts(quest *questiedb.Quest) ([]questiedb.Coord, string, error) {

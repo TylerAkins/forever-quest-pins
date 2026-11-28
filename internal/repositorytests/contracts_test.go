@@ -274,7 +274,7 @@ func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, base, "Database/build_report.json")), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Artifact.Flavor != "Forever" || report.Artifact.Contract != 4 {
+	if report.Artifact.Flavor != "Forever" || report.Artifact.Contract != 5 {
 		t.Fatalf("unexpected artifact contract: %+v", report.Artifact)
 	}
 	for _, content := range []string{quests, metadata, tagCorrections, eventPolicy} {
@@ -296,7 +296,7 @@ func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
 		`artifactSHA256 = "` + report.Artifact.SHA256 + `"`,
 		`policyCommit = "` + report.Policy.Commit + `"`,
 		`flavor = "Forever"`,
-		`contractVersion = 4`,
+		`contractVersion = 5`,
 		`questCount = ` + strconv.Itoa(report.Counts.Quests),
 		`coordCount = ` + strconv.Itoa(report.Counts.CoordPins),
 	} {
@@ -351,6 +351,7 @@ func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
 		"repeatable":      countMatches(questPart, `repeatable=true`),
 		"isMonthly":       countMatches(questPart, `isMonthly=true`),
 		"isBreadcrumb":    countMatches(questPart, `isBreadcrumb=true`),
+		"startsFromItem":  countMatches(questPart, `startsFromItem=true`),
 	}
 	if flagCounts["isAttunement"] != 0 {
 		t.Fatal("ATT-only isAttunement flag survived generation")
@@ -369,6 +370,9 @@ func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
 	}
 	if flagCounts["isBreadcrumb"] != report.Counts.BreadcrumbQuests {
 		t.Fatalf("isBreadcrumb count = %d, report says %d", flagCounts["isBreadcrumb"], report.Counts.BreadcrumbQuests)
+	}
+	if flagCounts["startsFromItem"] <= 0 {
+		t.Fatal("generation produced no item-drop quest starts")
 	}
 	if report.PolicyCoverage.YearlyMarked != report.Counts.YearlyQuests {
 		t.Fatalf("yearly policy coverage = %d, report counts %d", report.PolicyCoverage.YearlyMarked, report.Counts.YearlyQuests)
@@ -445,6 +449,8 @@ func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
 		"8673":  `\[8673\] = \{[^\n]*isYearly=true`,
 		"17":    `\[17\] = \{[^\n]*isInstanceQuest=true`,
 		"96102": `\[96102\] = \{[^\n]*requireSkill=197`,
+		"123":   `\[123\] = \{[^\n]*startsFromItem=true`,
+		"184":   `\[184\] = \{[^\n]*startsFromItem=true`,
 	} {
 		if !regexp.MustCompile(pattern).MatchString(questPart) {
 			t.Errorf("quest %s does not match its generated-data contract", questID)

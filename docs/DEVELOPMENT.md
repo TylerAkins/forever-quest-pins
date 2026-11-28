@@ -61,8 +61,8 @@ Quest coordinates, starters, turn-in targets, and restrictions come from the lat
 ```bash
 go run ./cmd/fqp build-db \
   --questiedb /path/to/QuestieDB-Forever.zip \
-  --questiedb-sha bdfc31538466a575c9a4aa8d7c2cf9678cf3ca4734f682c5381f0d697e567aa8 \
-  --questiedb-ref v1.1.4 \
+  --questiedb-sha 516ae36419d5ac7c9876b8775233babd11a7039e984b711d3afacaddad04e171 \
+  --questiedb-ref v1.1.7 \
   --questie /path/to/Questie \
   --questie-sha d0b0e89ac228e380e139f1c524408507e6d4fe1b \
   --out Database
@@ -80,7 +80,7 @@ go run ./cmd/fqp build-db \
 
 Quest Finder's Loremaster bar counts quests assigned to the selected zone, including chain steps with no start coordinates. It uses Questie's `zone` field first and falls back to start coordinates for records without one. It keeps quests that match the player's faction, race, and class, and excludes repeatable, monthly, seasonal, and profession quests. Completed counts come from the quest completion API.
 
-The generated records separate prerequisites into AND (`sourceQuestGroup`) and OR (`sourceQuestSingle`, required count 1) lists. Coordless records stay in the database for tooltips and prerequisites but are excluded from `ns.ByMap`; gossip-learned starts fill their coordinates at runtime. Each record also carries Questie's assigned quest zone as `zone` when it maps to a UiMapID, so Quest Finder can count chain steps without start coordinates. Turn-in NPC and object ids are compiled into the database and shown on NPC tooltips when the quest is active and complete. Nameplate objective icons use the client's unit tooltip (`C_TooltipInfo.GetUnit`) instead of generated objective NPC data.
+The generated records separate prerequisites into AND (`sourceQuestGroup`) and OR (`sourceQuestSingle`, required count 1) lists. Coordless records stay in the database for tooltips and prerequisites but are excluded from `ns.ByMap`; gossip-learned starts fill their coordinates at runtime. Each record also carries Questie's assigned quest zone as `zone` when it maps to a UiMapID, so Quest Finder can count chain steps without start coordinates. `startsFromItem` marks quests whose only starter is an item that NPCs or objects drop, which the **Show item drop quest pins** filter uses. Turn-in NPC and object ids are compiled into the database and shown on NPC tooltips when the quest is active and complete. Nameplate objective icons use the client's unit tooltip (`C_TooltipInfo.GetUnit`) instead of generated objective NPC data.
 
 `Database/DungeonChains.lua` comes from a local ForeverDungeonJournal install, not QuestieDB. It carries each dungeon's quest list, the required pre-quest chain, and the journal's start coordinates. Regenerate it after a journal update:
 

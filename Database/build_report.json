@@ -1,11 +1,11 @@
 {
   "artifact": {
-    "version": "1.1.6",
-    "commit": "4377c981ac368d1593ec92788218e0a689a6a02b",
-    "sha256": "4d3e043e3c8d28014ec6f5d4d894d476769e1be99d060a174e14ca46038ebe50",
-    "ref": "v1.1.6",
+    "version": "1.1.7",
+    "commit": "01902c6c35cc09efdc41f4e731f701e63f98f67d",
+    "sha256": "516ae36419d5ac7c9876b8775233babd11a7039e984b711d3afacaddad04e171",
+    "ref": "v1.1.7",
     "flavor": "Forever",
-    "contract_version": 4,
+    "contract_version": 5,
     "build_time": "2023-11-14T22:13:20Z"
   },
   "policy": {
@@ -23,25 +23,25 @@
     "instance_quests": 1419
   },
   "counts": {
-    "quests": 6084,
-    "quests_with_coords": 5642,
-    "coord_pins": 10472,
-    "quests_with_turn_ins": 5928,
-    "turn_in_npcs": 1955,
+    "quests": 6087,
+    "quests_with_coords": 5649,
+    "coord_pins": 8494,
+    "quests_with_turn_ins": 5939,
+    "turn_in_npcs": 1958,
     "turn_in_objects": 219,
     "instance_quests": 678,
     "yearly_quests": 220,
     "repeatable_quests": 906,
     "monthly_quests": 0,
-    "breadcrumb_quests": 220,
-    "quests_with_races": 4023,
-    "quests_with_classes": 1059,
+    "breadcrumb_quests": 222,
+    "quests_with_races": 4024,
+    "quests_with_classes": 1065,
     "quests_with_skill": 230,
-    "quests_with_prereqs": 3196,
-    "quests_with_alt_quests": 579
+    "quests_with_prereqs": 3202,
+    "quests_with_alt_quests": 617
   },
   "start_gaps": {
-    "no_starter": 174,
+    "no_starter": 170,
     "item_no_drop_source": 249,
     "item_drop_no_spawn": 10,
     "starter_no_spawn": 9,
@@ -120,10 +120,10 @@
     ]
   },
   "turn_ins": {
-    "quests_with_turn_ins": 5928,
-    "npcs": 1955,
+    "quests_with_turn_ins": 5939,
+    "npcs": 1958,
     "objects": 219,
-    "npc_quests": 5672,
+    "npc_quests": 5683,
     "object_only_quests": 256
   },
   "policy_coverage": {
