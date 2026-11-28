@@ -124,6 +124,7 @@ func TestRenderRecordFieldOrder(t *testing.T) {
 		IsMonthly:              true,
 		IsBreadcrumb:           true,
 		IsInstanceQuest:        true,
+		StartsFromItem:         true,
 		Title:                  `A "quoted" quest`,
 	}
 	got := renderRecord(record)
@@ -145,6 +146,7 @@ func TestRenderRecordFieldOrder(t *testing.T) {
 		`isMonthly=true`,
 		`isBreadcrumb=true`,
 		`isInstanceQuest=true`,
+		`startsFromItem=true`,
 		`title="A \"quoted\" quest"`,
 	} {
 		if !strings.Contains(got, needle) {

@@ -92,18 +92,22 @@ func TestReadMetadataAndChunkReassembly(t *testing.T) {
 	}
 }
 
-func TestArtifactRejectsWrongContractVersion(t *testing.T) {
-	toc := "## X-Contract-Version: 3\n## X-Flavor: Forever\n## X-BUILD-COMMIT: abc\n"
-	artifact := &Artifact{Metadata: map[string]string{}}
-	for _, line := range []string{"X-Contract-Version", "X-Flavor", "X-BUILD-COMMIT"} {
-		_ = line
+func TestArtifactContractVersionRange(t *testing.T) {
+	artifact := &Artifact{Metadata: map[string]string{
+		"X-Flavor":       "Forever",
+		"X-BUILD-COMMIT": "abc",
+	}}
+	for _, version := range []string{"4", "5"} {
+		artifact.Metadata["X-Contract-Version"] = version
+		if err := artifact.validate(); err != nil {
+			t.Fatalf("contract %s should be supported: %v", version, err)
+		}
 	}
-	artifact.Metadata["X-Contract-Version"] = "3"
-	artifact.Metadata["X-Flavor"] = "Forever"
-	artifact.Metadata["X-BUILD-COMMIT"] = "abc"
-	_ = toc
-	if err := artifact.validate(); err == nil {
-		t.Fatal("expected wrong contract version to fail")
+	for _, version := range []string{"3", "6"} {
+		artifact.Metadata["X-Contract-Version"] = version
+		if err := artifact.validate(); err == nil {
+			t.Fatalf("contract %s should be rejected", version)
+		}
 	}
 }
 

@@ -17,8 +17,13 @@ import (
 	"strings"
 )
 
-// ContractVersion is the QuestieDB TOC contract this reader implements.
-const ContractVersion = 4
+// ContractVersion is the newest QuestieDB TOC contract this reader implements.
+// Contract 5 only adds the PetFood support table; the entity fields this reader
+// uses are unchanged from contract 4, so both versions remain readable.
+const (
+	MinContractVersion = 4
+	ContractVersion    = 5
+)
 
 // Flavor is the QuestieDB build flavor consumed by this addon.
 const Flavor = "Forever"
@@ -186,8 +191,8 @@ func (artifact *Artifact) validate() error {
 	if err != nil {
 		return fmt.Errorf("QuestieDB X-Contract-Version %q is not an integer", contract)
 	}
-	if number != ContractVersion {
-		return fmt.Errorf("QuestieDB contract version %d is unsupported (want %d)", number, ContractVersion)
+	if number < MinContractVersion || number > ContractVersion {
+		return fmt.Errorf("QuestieDB contract version %d is unsupported (want %d through %d)", number, MinContractVersion, ContractVersion)
 	}
 	artifact.ContractVersion = number
 	if !strings.EqualFold(artifact.Flavor, Flavor) {

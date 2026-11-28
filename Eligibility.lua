@@ -1117,6 +1117,8 @@ function ns.IsQuestAvailable(questID, data, options)
             category = "showClass"
         elseif data.requireSkill then
             category = "showProfession"
+        elseif data.startsFromItem then
+            category = "showItemStart"
         elseif not (data.repeatable or data.isYearly or data.event
             or (ns.IsWarEffortQuest and ns.IsWarEffortQuest(questID, data))) then
             category = "showNormal"

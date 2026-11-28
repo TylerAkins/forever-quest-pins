@@ -29,6 +29,7 @@ type Record struct {
 	IsMonthly              bool
 	IsBreadcrumb           bool
 	IsInstanceQuest        bool
+	StartsFromItem         bool
 	Title                  string
 }
 

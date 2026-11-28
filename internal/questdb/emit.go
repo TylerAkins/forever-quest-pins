@@ -225,6 +225,9 @@ func renderRecord(record Record) string {
 	if record.IsInstanceQuest {
 		add("isInstanceQuest", "true")
 	}
+	if record.StartsFromItem {
+		add("startsFromItem", "true")
+	}
 	if record.Title != "" {
 		add("title", quoteLua(record.Title))
 	}

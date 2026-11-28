@@ -21,7 +21,7 @@ It adds quest-start markers to the world map, quest icons to NPC nameplates, and
 - Tracks a quest start with Blizzard map pins or TomTom when you click a marker.
 - Groups nearby spawn points into one marker. Hover to see the count and every location.
 - Hides a marker for the current character with Shift-click. Restore it in settings or with `/fqp unhide`.
-- Filters by level range, repeatable quests, collectible library books (off by default), seasonal events, and AQ war effort. Turning book quests on includes their pins, tooltips, nameplate icons, and auto-accept.
+- Filters by level range, repeatable quests, item drops, collectible library books (off by default), seasonal events, and AQ war effort. Turning book quests on includes their pins, tooltips, nameplate icons, and auto-accept.
 - Auto-accepts and auto-turns in quests when you talk to NPCs. Hold Shift to skip once.
 
 ## Install
