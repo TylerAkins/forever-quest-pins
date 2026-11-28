@@ -17,6 +17,7 @@ ns.defaults = {
     showProfession = true,
     showDungeon = true,
     showPvP = false,
+    showItemStart = true,
     showRepeatable = true,
     showBooks = false,
     showBookIcon = false,
@@ -82,6 +83,7 @@ local pinCategoryOptions = {
     showDungeon = true,
     showPvP = true,
     showProfession = true,
+    showItemStart = true,
     showSeasonal = true,
     showWarEffort = true,
     showRepeatable = true,
@@ -781,6 +783,7 @@ local WORLD_MAP_FILTERS = {
     { "showDungeon", L["Dungeon / raid quest"] },
     { "showPvP", L["PvP quest"] },
     { "showProfession", L["Profession quest"] },
+    { "showItemStart", L["Item drop quest"] },
     { "showSeasonal", L["Seasonal / holiday quest"] },
     { "showWarEffort", L["AQ war effort"] },
     { "showWarEffortAlways", L["Always show AQ war effort pins"] },
@@ -1825,7 +1828,75 @@ local function BuildGeneralSettings(self)
     slash:SetText(L["Type /fqp for commands and troubleshooting."])
 end
 
-local function BuildMapPinsSettings(self)
+local function CreateScrollableContent(panel)
+    local viewport = CreateFrame("ScrollFrame", nil, panel)
+    viewport:SetPoint("TOPLEFT", 0, 0)
+    viewport:SetPoint("BOTTOMRIGHT", -8, 12)
+    local content = CreateFrame("Frame", nil, viewport)
+    content:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, 0)
+    viewport:SetScrollChild(content)
+
+    local scrollbar
+    if ScrollUtil and ScrollUtil.InitScrollFrameWithScrollBar then
+        scrollbar = CreateFrame("EventFrame", nil, panel, "MinimalScrollBar")
+        scrollbar:SetPoint("TOPRIGHT", 0, 0)
+        scrollbar:SetPoint("BOTTOMRIGHT", 0, 12)
+        ScrollUtil.InitScrollFrameWithScrollBar(viewport, scrollbar)
+        viewport:EnableMouseWheel(true)
+        viewport:SetScript("OnMouseWheel", function(_, delta)
+            scrollbar:ScrollStepInDirection(-delta)
+        end)
+    end
+    return viewport, content, scrollbar
+end
+
+local function FitScrollContent(viewport, content, scrollbar)
+    local width = viewport:GetWidth() or 0
+    if width <= 0 then
+        local parent = viewport:GetParent()
+        width = parent and parent:GetWidth() or 0
+    end
+    if width > 0 then
+        content:SetWidth(width)
+    end
+
+    local top = content:GetTop()
+    local height = 0
+    if top then
+        local bottom = top
+        local function include(region)
+            local regionBottom = region and region:GetBottom()
+            if regionBottom and regionBottom < bottom then
+                bottom = regionBottom
+            end
+        end
+        for _, child in ipairs({ content:GetChildren() }) do
+            include(child)
+        end
+        for _, region in ipairs({ content:GetRegions() }) do
+            include(region)
+        end
+        height = top - bottom
+    end
+
+    local viewportHeight = viewport:GetHeight() or 0
+    local contentHeight = math.max(height + 48, viewportHeight)
+    content:SetHeight(contentHeight)
+    if viewport.UpdateScrollChildRect then
+        viewport:UpdateScrollChildRect()
+    end
+    if scrollbar then
+        scrollbar:SetShown(contentHeight > viewportHeight)
+    end
+    local offset = viewport:GetVerticalScroll() or 0
+    viewport:SetVerticalScroll(math.min(offset, math.max(0, contentHeight - viewportHeight)))
+end
+
+local function BuildMapPinsSettings(panel)
+    local viewport, self, scrollbar = CreateScrollableContent(panel)
+    panel:HookScript("OnSizeChanged", function()
+        FitScrollContent(viewport, self, scrollbar)
+    end)
     local heading = self:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 16, -16)
     heading:SetText(L["Map pins"])
@@ -1862,13 +1933,16 @@ local function BuildMapPinsSettings(self)
     local profession = CreateOptionCheckbox(self, "showProfession", L["Show profession quest pins"],
         L["Profession-restricted quest starts, except class and dungeon / raid quests."])
     profession:SetPoint("TOPLEFT", pvp, "BOTTOMLEFT", 0, 0)
+    local itemStart = CreateOptionCheckbox(self, "showItemStart", L["Show item drop quest pins"],
+        L["Quests you start by looting an item, except class, profession, and dungeon / raid quests."])
+    itemStart:SetPoint("TOPLEFT", profession, "BOTTOMLEFT", 0, 0)
     local seasonal = CreateOptionCheckbox(
         self,
         "showSeasonal",
         L["Show seasonal / holiday quest pins"],
         L["Event quests appear only while the event is live. Darkmoon Faire stays hidden on Forever."]
     )
-    seasonal:SetPoint("TOPLEFT", profession, "BOTTOMLEFT", 0, 0)
+    seasonal:SetPoint("TOPLEFT", itemStart, "BOTTOMLEFT", 0, 0)
 
     local warEffort = CreateOptionCheckbox(
         self,
@@ -2020,6 +2094,13 @@ local function BuildMapPinsSettings(self)
         control:ApplySaved()
     end)
     optionChecks[#optionChecks + 1] = bookScale
+
+    FitScrollContent(viewport, self, scrollbar)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            FitScrollContent(viewport, self, scrollbar)
+        end)
+    end
 end
 
 local function BuildAutomationSettings(self)

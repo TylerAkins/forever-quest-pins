@@ -17,6 +17,7 @@ local pages = {
         { "showDungeon", L["Show dungeon / raid quest pins"] },
         { "showPvP", L["Show PvP quest pins"] },
         { "showProfession", L["Show profession quest pins"] },
+        { "showItemStart", L["Show item drop quest pins"] },
         { "showWarEffortAlways", L["Always show AQ war effort pins"] },
         { "showBooks", L["Show collectible book quest pins"] },
     } },

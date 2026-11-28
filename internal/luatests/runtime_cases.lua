@@ -341,13 +341,13 @@ mirror = text
 end
 
             ns.InitSettings()
-            for _, key in ipairs({ "showNormal", "showClass", "showProfession", "showDungeon" }) do
+            for _, key in ipairs({ "showNormal", "showClass", "showProfession", "showDungeon", "showItemStart" }) do
                 assert(ns.GetOption(key) == true)
                 ns.SetOption(key, false)
             end
             ns.db = nil
             ns.InitSettings()
-            for _, key in ipairs({ "showNormal", "showClass", "showProfession", "showDungeon" }) do
+            for _, key in ipairs({ "showNormal", "showClass", "showProfession", "showDungeon", "showItemStart" }) do
                 assert(ns.GetOption(key) == false)
             end
 
@@ -412,6 +412,7 @@ end
                 { "showProfession", { requireSkill = 164 } },
                 { "showDungeon", { isInstanceQuest = true } },
                 { "showPvP", { isPvPQuest = true } },
+                { "showItemStart", { startsFromItem = true } },
             }
             for _, example in ipairs(examples) do
                 if example[1] == "showPvP" then
@@ -470,6 +471,17 @@ end
             ns.SetOption("showProfession", false)
             ns.SetOption("showClass", true)
             assert(ns.IsQuestAvailable(101, { classes = { 1 }, requireSkill = 164 }))
+            assert(ns.IsQuestAvailable(101, { classes = { 1 }, startsFromItem = true }))
+            ns.SetOption("showClass", false)
+            local classHidden, classReason = ns.IsQuestAvailable(101, { classes = { 1 }, startsFromItem = true })
+            assert(not classHidden and classReason == "category-hidden")
+            ns.SetOption("showClass", true)
+            ns.SetOption("showItemStart", false)
+            local itemHidden, itemReason = ns.IsQuestAvailable(101, { startsFromItem = true })
+            assert(not itemHidden and itemReason == "category-hidden")
+            local repeatHidden, repeatReason = ns.IsQuestAvailable(101, { repeatable = true, startsFromItem = true })
+            assert(not repeatHidden and repeatReason == "category-hidden")
+            ns.SetOption("showItemStart", true)
 
 end
 cases["pin_filters_runtime.map_filters_register_with_blizzard_tracking_menu"] = function()
@@ -505,12 +517,13 @@ cases["pin_filters_runtime.map_filters_register_with_blizzard_tracking_menu"] = 
         Insert = function(_, button) inserted[#inserted + 1] = button end,
     }
     registered.callback(nil, root)
-    assert(#inserted == 14, "the menu keeps the full filter set")
+    assert(#inserted == 15, "the menu keeps the full filter set")
     local labels = {}
     for i = 1, #inserted do labels[inserted[i].label] = true end
     for _, label in ipairs({
         "Quest start",
         "Dungeon / raid quest",
+        "Item drop quest",
         "Collectible book quest",
         "Click pins to track quest starts",
     }) do
@@ -660,7 +673,7 @@ end
             end
             ns.MapPins.Clear = function() end
             local categories = { showWorldMapPins = true, showNormal = true, showClass = true, showDungeon = true,
-                showPvP = true, showProfession = true, showSeasonal = true, showWarEffort = true, showRepeatable = true,
+                showPvP = true, showProfession = true, showItemStart = true, showSeasonal = true, showWarEffort = true, showRepeatable = true,
                 showBooks = true }
             ns.SetOption("showClass", false)
             ns.SetOption("enabled", false)
@@ -672,7 +685,7 @@ end
                     assert(control.checked == ns.GetOption(control.optionKey))
                 end
             end
-            assert(count == 10)
+            assert(count == 11)
             ns.SetOption("enabled", true)
             for _, control in ipairs(controls) do
                 if categories[control.optionKey] then
@@ -2898,6 +2911,7 @@ end
 local function setupPinRendering()
     options = { enabled = true, showWorldMapPins = true, showUnexplored = true,
         showRepeatable = true, showNormal = true, showClass = true, showProfession = true,
+        showItemStart = true,
         showDungeon = true, showSeasonal = true, showWarEffort = true, showTrivial = true,
         showSpawnClusters = true, iconScale = 100 }
     local function texture()
