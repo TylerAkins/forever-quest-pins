@@ -2,6 +2,12 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.3.0 - 2026-11-29
+
+- Make **QuestieDB** a hard dependency and build the addon's quest index from the installed QuestieDB Forever data when the UI loads. QuestieDB updates now apply after `/reload` without an addon release.
+- Keep the custom exclusions, book quest list, zone levels, breadcrumb targets, dungeon chains, holiday windows, and instance-tag corrections as checked-in data, so existing pins and exclusions are preserved.
+- Remove the QuestieDB database build and automated update workflows. `/fqp stats` reports the installed QuestieDB version and the number of built quests.
+
 ## 1.2.2 - 2026-11-28
 
 - Add **Show item drop quest pins** to hide quests that start from looting a dropped item, such as The Collector and Furlbrow's Deed. It sits in settings and Blizzard's world map filter menu with the other quest categories.
