@@ -14,7 +14,16 @@ body:
     attributes:
       label: Forever Quest Pins version
       description: From `/fqp stats`, the addon `.toc` (`## Version:`), CurseForge, or the zip name.
-      placeholder: "1.0.7"
+      placeholder: "1.3.0"
+    validations:
+      required: true
+
+  - type: input
+    id: questiedb-version
+    attributes:
+      label: QuestieDB version
+      description: From the addon list, CurseForge, or the first line of `/fqp stats`. QuestieDB 1.1.7 or newer is required.
+      placeholder: "1.1.7"
     validations:
       required: true
 
@@ -87,7 +96,7 @@ body:
         - label: Quest eligibility / hiding
         - label: Auto-accept / auto-turn-in
         - label: Options / slash commands
-        - label: Generated quest database
+        - label: Quest data / QuestieDB
         - label: Other / not sure
 
   - type: textarea
@@ -110,4 +119,4 @@ body:
     id: context
     attributes:
       label: Additional context
-      description: Screenshots, character faction/race/class/level, zone, quest IDs, database commit from `/fqp stats`, etc.
+      description: Screenshots, character faction/race/class/level, zone, quest IDs, the QuestieDB version from `/fqp stats`, etc.

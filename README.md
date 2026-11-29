@@ -9,8 +9,8 @@ Forever already has a modern quest tracker and objective pins for quests **in yo
 ## Requirements
 
 - World of Warcraft **Forever** only (not Retail, Classic Era, or Cataclysm Classic)
+- [QuestieDB](https://www.curseforge.com/wow/addons/questiedb) installed and enabled. QuestieDB is a hard dependency and must provide contract 5 or newer (QuestieDB 1.1.7 or newer); the addon builds its quest index from QuestieDB when the UI loads.
 - Folder name must be exactly `ForeverQuestPins`
-- No other addons required
 
 TomTom is an optional waypoint provider. The default is **Blizzard Map Pins**.
 
@@ -42,13 +42,13 @@ TomTom is an optional waypoint provider. The default is **Blizzard Map Pins**.
 - AQ opening **war effort** commodity pins in Orgrimmar / Ironforge off by default; when on, they appear after a war effort quest is offered or in your log, or with the always-show override
 - Keeps the game's quest item sparkle on if you turn it on, including after a graphics preset resets it (off by default, and offered in the first-run setup guide). The same client setting also makes quest givers sparkle, and turning it off needs a full game restart; `/reload` is not enough
 
-Quest coordinates, quest-giver IDs, turn-in targets, and restrictions come from [QuestieDB](https://github.com/Questie/QuestieDB) Forever data, with holiday, event, and instance-tag policy from [Questie](https://github.com/Questie/Questie). The Go tool `go run ./cmd/fqp build-db` generates the addon database. Quests without a usable spawn stay in the database for tooltips and prerequisites but may not get a map pin. Nameplate objective icons use the client’s unit tooltip, not extra database data.
+Quest coordinates, quest-giver IDs, turn-in targets, and restrictions are read from [QuestieDB](https://github.com/Questie/QuestieDB) Forever data each time the UI loads. Holiday membership is derived from QuestieDB quest sort keys with a small checked-in override table; holiday windows and instance-tag corrections are checked-in static data originally derived from [Questie](https://github.com/Questie/Questie). QuestieDB updates therefore apply after `/reload` without an addon release. Quests without a usable spawn stay in the index for tooltips and prerequisites but may not get a map pin. Nameplate objective icons use the client’s unit tooltip, not extra database data.
 
 ## Install
 
-**CurseForge:** install [Forever Quest Pins](https://www.curseforge.com/wow/addons/forever-quest-pins) and select the Forever game flavor when the client offers it.
+**CurseForge:** install [QuestieDB](https://www.curseforge.com/wow/addons/questiedb) and [Forever Quest Pins](https://www.curseforge.com/wow/addons/forever-quest-pins), and select the Forever game flavor when the client offers it.
 
-**GitHub:** download a `ForeverQuestPins-v*-forever.zip` file from [GitHub Releases](https://github.com/TylerAkins/forever-quest-markers/releases), not GitHub's automatically generated “Source code” archives.
+**GitHub:** download a `ForeverQuestPins-v*-forever.zip` file from [GitHub Releases](https://github.com/TylerAkins/forever-quest-markers/releases), not GitHub's automatically generated “Source code” archives. You still need QuestieDB installed.
 
 Extract the downloaded zip so the folder is `ForeverQuestPins`, copy it into `Interface\AddOns\`, then restart the game or `/reload`. Enable the addon at character select if needed.
 
@@ -150,7 +150,7 @@ Right-click a quest title in Blizzard’s quest tracker and choose **Copy Wowhea
 | `/fqp trackerdebug` | Print quest tracker layout diagnostics |
 | `/fqp clear` | Clear the addon waypoint or its tracked quest |
 | `/fqp refresh` | Rebuild pins on the current map |
-| `/fqp stats` | Print the database commit, quest count, and painted pin count |
+| `/fqp stats` | Print the QuestieDB version, quest count, and painted pin count |
 | `/fqp settings` | Print saved and effective option values for debugging |
 | `/fqp why <id>` | Why a quest is pinned or hidden |
 | `/fqp available` | Starts that should pin on the open map |
@@ -160,19 +160,19 @@ Right-click a quest title in Blizzard’s quest tracker and choose **Copy Wowhea
 
 ## Known limitations
 
-Forever’s quest data is still moving. Missing pins are often a gap in the published export: most quest givers have no coordinates, so those quests cannot be pinned.
+Forever’s quest data is still moving. Missing pins are often a gap in the published QuestieDB data: most quest givers have no coordinates, so those quests cannot be pinned.
 
 - **Saved settings:** Forever client 1.60.1.69913 can write account and character SavedVariables without restoring them. Revisioned copies alone cannot fix this client bug. The optional local repair below has been confirmed on a native macOS Forever installation.
 - **Optional beta tracker.** The quest tracker layout is a beta feature, off by default. While gamepad UI is active, the addon leaves Blizzard's tracker unchanged. It does not add a quest-log UI or turn-in map pins.
-- **Quest eligibility depends on source data.** Forever exposes completion, quest-log membership, and quests offered by the NPC currently being visited, but no API that answers whether an arbitrary quest ID can be accepted. Missing prerequisites can therefore produce early pins until the database is corrected. NPC tooltips list available accepts (including session gossip offers) and active quests that are ready to turn in at that NPC. Incomplete turn-ins are not listed.
+- **Quest eligibility depends on source data.** Forever exposes completion, quest-log membership, and quests offered by the NPC currently being visited, but no API that answers whether an arbitrary quest ID can be accepted. Missing prerequisites can therefore produce early pins until QuestieDB is corrected. NPC tooltips list available accepts (including session gossip offers) and active quests that are ready to turn in at that NPC. Incomplete turn-ins are not listed.
 - Missing quest starters are learned for the current session when an NPC offers them through gossip or quest details. Unavailable titles appear as `Quest <ID> (title unavailable)` until loaded.
-- **Forever-only quests** missing from the export will not pin until the export (or a gossip offer we already saw this session) knows them
-- **Item-started** and **object-started** quests stay in the database. They get a start pin only when the export has a usable spawn (drop NPC, chest, or world object). Pure item starts with no spawn stay tooltip-only.
+- **Forever-only quests** missing from QuestieDB will not pin until QuestieDB (or a gossip offer we already saw this session) knows them
+- **Item-started** and **object-started** quests stay in the index. They get a start pin only when QuestieDB has a usable spawn (drop NPC, chest, or world object). Pure item starts with no spawn stay tooltip-only.
 - **Holiday** starts stay hidden unless seasonal pins are on, and then they appear only while the event window is live. Darkmoon Faire stays hidden on Forever.
 - **AQ war effort** pins need a confirmed phase: a war effort quest offered or in your log this session, or the always-show override. No Forever API reports the realm phase.
 - **Continent** view needs `C_Map.GetMapRectOnMap`; without it, pins only appear on the quest’s own zone map
 - **Patrols** (for example Morin Cloudstalker) use the exported static points, plus a second pin at a known path end, until the NPC is visible and near those points
-- Reputation requirements are not copied into the addon database, so they do not hide pins
+- Reputation requirements are not copied into the addon index, so they do not hide pins
 - Most start pins share Blizzard’s `QuestNormal` shape; special pins tint it (blue, red-orange, class color, or copper), with bundled yellow/blue/red-orange fallbacks. Book-only pins use a bundled transparent book icon with a subtle drop shadow instead. Rogue class pins add a dark bang shadow so they stay distinct from normal yellow. Mixed stacks stay yellow; when a stack contains a repeatable quest, its tooltip line ends with `(Repeatable)`.
 
 ## Support
@@ -182,8 +182,8 @@ For settings that reset despite being saved to disk, close WoW completely and ru
 - Bugs: [GitHub Issues](https://github.com/TylerAkins/forever-quest-markers/issues)
 - Please include `/fqp stats` (and `/fqp why <id>` if a specific quest is wrong). For nameplate icon issues, include `/fqp nameplatedebug`.
 - For a blocked-action popup or taint report, include the protected function name from the popup and the output of `/fqp taint`, run right after the popup appears and before `/reload`.
-- Quest **database** mistakes usually belong in [QuestieDB](https://github.com/Questie/QuestieDB) Forever data, or in this repo’s QuestieDB converter if QuestieDB has the quest but we dropped a spawn
-- Quest **policy** mistakes (holiday membership or instance tags) belong in [Questie](https://github.com/Questie/Questie) corrections, or in the matching parser here
+- Quest **database** mistakes belong in [QuestieDB](https://github.com/Questie/QuestieDB) Forever data. Include `/fqp stats` and `/fqp why <id>` so the QuestieDB version and the reason are visible
+- Quest **policy** mistakes (holiday membership, event windows, instance tags, or the custom exclusions in `Database/`) belong in this repo’s issues
 - If you ran a **0.1.10–0.1.16** build and options still reset after `/reload`, close the game and delete leftover `ForeverQuestPins.lua` (and `.bak`) under `WTF\Account\...\SavedVariables\` and `WTF\Account\...\<realm>\<char>\SavedVariables\`. New users can ignore this.
 
 ## Languages
@@ -207,6 +207,6 @@ Contributors must keep every player-facing string localized in all supported lan
 
 ## License
 
-Addon code is **GPL-3.0-or-later** ([LICENSE](LICENSE)). Quest records come from [QuestieDB](https://github.com/Questie/QuestieDB), with policy data from [Questie](https://github.com/Questie/Questie). See [ATTRIBUTION.md](ATTRIBUTION.md).
+Addon code is **GPL-3.0-or-later** ([LICENSE](LICENSE)). Quest records come from [QuestieDB](https://github.com/Questie/QuestieDB). Holiday and instance-tag policy is checked in under `Database/`, derived from [Questie](https://github.com/Questie/Questie) and frozen there. See [ATTRIBUTION.md](ATTRIBUTION.md).
 
 Maintainers: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

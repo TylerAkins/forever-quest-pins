@@ -26,7 +26,7 @@ It adds quest-start markers to the world map, quest icons to NPC nameplates, and
 
 ## Install
 
-Install from CurseForge and choose the Forever game flavor. If you install by hand, the folder must be `ForeverQuestPins` inside `Interface\AddOns`.
+Install **QuestieDB** and **Forever Quest Pins** from CurseForge and choose the Forever game flavor. QuestieDB is required. If you install by hand, the folders must be `QuestieDB` and `ForeverQuestPins` inside `Interface\AddOns`.
 
 ## Commands
 
@@ -79,6 +79,6 @@ Quest names, zone names, and dungeon names come from the game client and follow 
 
 ## Credits
 
-Quest data from [QuestieDB](https://github.com/Questie/QuestieDB) and [Questie](https://github.com/Questie/Questie). Addon code is GPL-3.0-or-later. See `ATTRIBUTION.md` in the repository.
+Quest data from [QuestieDB](https://github.com/Questie/QuestieDB). Checked-in holiday and instance policy is derived from [Questie](https://github.com/Questie/Questie) and frozen here. Addon code and checked-in policy are GPL-3.0-or-later. See `ATTRIBUTION.md` in the repository.
 
 World of Warcraft, its quests, and related names are trademarks and copyrights of Blizzard Entertainment, Inc. This addon is not affiliated with Blizzard.
