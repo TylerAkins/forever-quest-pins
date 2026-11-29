@@ -1125,11 +1125,29 @@ function ns.PrintStats()
     for _ in pairs(byMap) do
         maps = maps + 1
     end
+    if ns.QuestieDBError then
+        Print(ns.QuestieDBError)
+    end
     Print((L["QuestieDB %s | %d quests | %d maps"]):format(
-        tostring(meta.artifactCommit or "?"),
+        tostring(meta.artifact or meta.artifactCommit or meta.version or "?"),
         count,
         maps
     ))
+    local stats = ns.QuestieBuildStats
+    if stats and stats.buildErrors and stats.buildErrors > 0 then
+        local first = stats.firstBuildError
+        print(("  QuestieDB build errors: %d%s"):format(
+            stats.buildErrors,
+            first and (" (first quest %d)"):format(first.id) or ""
+        ))
+    end
+    if ns.GetOption("debug") and stats and stats.buildTimeMs then
+        print(("  QuestieDB build: %.1f ms | contract %s | %d coords"):format(
+            stats.buildTimeMs,
+            tostring(meta.contractVersion or "?"),
+            stats.coordCount or 0
+        ))
+    end
     Print((L["  auto-accept %s | auto-turn-in %s"]):format(
         ns.GetOption("autoAccept") and L["on"] or L["off"],
         ns.GetOption("autoTurnIn") and L["on"] or L["off"]

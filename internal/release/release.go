@@ -1,7 +1,6 @@
 package release
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 var (
@@ -146,115 +144,11 @@ func ReplaceOrInsertChangelogEntry(changelog string, version Version, entry stri
 	return changelog[:firstRelease[0]] + entry + "\n" + changelog[firstRelease[0]:], nil
 }
 
-func Prepare(root, baseText, releaseDate string, dryRun bool) (Version, error) {
-	base, err := ParseVersion(baseText)
-	if err != nil {
-		return Version{}, err
-	}
-	target := base.NextPatch()
-	versionPath := filepath.Join(root, "VERSION")
-	currentText, err := os.ReadFile(versionPath)
-	if err != nil {
-		return Version{}, err
-	}
-	current, err := ParseVersion(string(currentText))
-	if err != nil {
-		return Version{}, err
-	}
-	if current != base && current != target {
-		return Version{}, fmt.Errorf("VERSION must be the released version %s or prepared version %s; found %s", base, target, current)
-	}
-	reportBytes, err := os.ReadFile(filepath.Join(root, "Database", "build_report.json"))
-	if err != nil {
-		return Version{}, err
-	}
-	var report struct {
-		Artifact struct {
-			Commit string `json:"commit"`
-			SHA256 string `json:"sha256"`
-		} `json:"artifact"`
-		Counts struct {
-			Quests         int `json:"quests"`
-			CoordPins      int `json:"coord_pins"`
-			InstanceQuests int `json:"instance_quests"`
-			YearlyQuests   int `json:"yearly_quests"`
-		} `json:"counts"`
-	}
-	if err := json.Unmarshal(reportBytes, &report); err != nil {
-		return Version{}, err
-	}
-	if report.Artifact.SHA256 == "" {
-		return Version{}, errors.New("Database/build_report.json is missing string field 'artifact.sha256'")
-	}
-	if report.Artifact.Commit == "" {
-		return Version{}, errors.New("Database/build_report.json is missing string field 'artifact.commit'")
-	}
-	if report.Counts.Quests <= 0 {
-		return Version{}, errors.New("Database/build_report.json is missing integer field 'counts.quests'")
-	}
-	if report.Counts.CoordPins < 0 {
-		return Version{}, errors.New("Database/build_report.json is missing integer field 'counts.coord_pins'")
-	}
-	if report.Counts.InstanceQuests < 0 {
-		return Version{}, errors.New("Database/build_report.json is missing integer field 'counts.instance_quests'")
-	}
-	entry := fmt.Sprintf(
-		"## %s - %s\n\n- Update the QuestieDB Forever artifact to `%s` (build `%s`).\n- Ship %d quests with %d coordinate pins (%d static instance quests, %d yearly quests).\n",
-		target, releaseDate, report.Artifact.SHA256, report.Artifact.Commit,
-		report.Counts.Quests, report.Counts.CoordPins, report.Counts.InstanceQuests, report.Counts.YearlyQuests,
-	)
-	changelogPath := filepath.Join(root, "CHANGELOG.md")
-	changelogBytes, err := os.ReadFile(changelogPath)
-	if err != nil {
-		return Version{}, err
-	}
-	changelog, err := ReplaceOrInsertChangelogEntry(string(changelogBytes), target, entry)
-	if err != nil {
-		return Version{}, err
-	}
-	notes, err := ReleaseNotes(entry, target)
-	if err != nil {
-		return Version{}, err
-	}
-	if dryRun {
-		return target, nil
-	}
-	if err := os.WriteFile(versionPath, []byte(target.String()+"\n"), 0o644); err != nil {
-		return Version{}, err
-	}
-	if err := os.WriteFile(changelogPath, []byte(changelog), 0o644); err != nil {
-		return Version{}, err
-	}
-	if err := os.WriteFile(filepath.Join(root, "RELEASE_NOTES.md"), []byte(notes), 0o644); err != nil {
-		return Version{}, err
-	}
-	return target, nil
-}
-
 func Run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("release requires prepare, validate, validate-notes, or validate-tag")
+		return errors.New("release requires validate, validate-notes, or validate-tag")
 	}
 	switch args[0] {
-	case "prepare":
-		flags := flag.NewFlagSet("prepare", flag.ContinueOnError)
-		flags.SetOutput(io.Discard)
-		base := flags.String("base-version", "", "released base version")
-		root := flags.String("root", ".", "repository root")
-		date := flags.String("date", time.Now().UTC().Format("2006-01-02"), "release date")
-		dryRun := flags.Bool("dry-run", false, "validate without writing files")
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if *base == "" {
-			return errors.New("--base-version is required")
-		}
-		version, err := Prepare(*root, *base, *date, *dryRun)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(stdout, version)
-		return err
 	case "validate":
 		flags := flag.NewFlagSet("validate", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)

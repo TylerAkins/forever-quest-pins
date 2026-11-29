@@ -1,7 +1,6 @@
 package repositorytests
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,10 +33,12 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 	toc := read(t, base, "ForeverQuestPins.toc")
 	for _, required := range []string{
 		"## Interface: 16001",
+		"## Dependencies: QuestieDB",
 		"## SavedVariables: ForeverQuestPinsDB, ForeverQuestPinsDB_Settings",
 		"## SavedVariablesPerCharacter: ForeverQuestPinsCharDB, ForeverQuestPinsCharacterSettings",
 		"## X-License: GPL-3.0-or-later",
 		"## X-Website: https://github.com/TylerAkins/forever-quest-markers",
+		`Database\QuestieData.lua`,
 		`Database\QuestTagCorrections.lua`,
 		`Database\EventPolicy.lua`,
 		`Database\DungeonChains.lua`,
@@ -53,6 +54,9 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		if !strings.Contains(toc, required) {
 			t.Errorf("TOC missing %q", required)
 		}
+	}
+	if strings.Contains(toc, "Database\\ForeverQuests.lua") || strings.Contains(toc, "Database\\Metadata.lua") {
+		t.Error("TOC still loads a generated quest database or metadata file")
 	}
 	if strings.Contains(toc, "QuestRoute.lua") {
 		t.Error("TOC still loads the removed QuestRoute.lua")
@@ -70,13 +74,16 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		t.Errorf("book pin texture is missing: %v", err)
 	}
 	for before, after := range map[string]string{
-		"Database\\ForeverQuests.lua":       "Database\\QuestTagCorrections.lua",
-		"Database\\QuestTagCorrections.lua": "Database\\EventPolicy.lua",
-		"Database\\EventPolicy.lua":         "Config.lua",
-		"Database\\DungeonChains.lua":       "Database\\ExcludedQuests.lua",
+		"Localization.lua":                  "Database\\EventPolicy.lua",
+		"Database\\EventPolicy.lua":         "Database\\QuestTagCorrections.lua",
+		"Database\\QuestTagCorrections.lua": "Database\\DungeonChains.lua",
+		"Database\\DungeonChains.lua":       "Database\\QuestieData.lua",
+		"Database\\QuestieData.lua":         "Database\\ExcludedQuests.lua",
+		"Database\\ExcludedQuests.lua":      "Database\\VanillaQuests.lua",
 		"Database\\VanillaQuests.lua":       "Database\\BookQuests.lua",
-		"Database\\BookQuests.lua":          "Localization.lua",
-		"Localization.lua":                  "Config.lua",
+		"Database\\BookQuests.lua":          "Database\\ZoneLevels.lua",
+		"Database\\ZoneLevels.lua":          "Database\\BreadcrumbTargets.lua",
+		"Database\\BreadcrumbTargets.lua":   "Config.lua",
 		"Config.lua":                        "Sparkle.lua",
 		"Sparkle.lua":                       "HiddenQuests.lua",
 		"HiddenQuests.lua":                  "Eligibility.lua",
@@ -97,9 +104,14 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		}
 	}
 	metadata := read(t, base, ".pkgmeta")
-	for _, excluded := range []string{"tests", "cmd", "internal", "tools", "go.mod", "go.sum", "CONTRIBUTING.md", "Database/build_report.json"} {
+	for _, excluded := range []string{"tests", "cmd", "internal", "tools", "go.mod", "go.sum", "CONTRIBUTING.md"} {
 		if !strings.Contains(metadata, "- "+excluded) {
 			t.Errorf("packager does not exclude %s", excluded)
+		}
+	}
+	for _, removed := range []string{"Database/ForeverQuests.lua", "Database/Metadata.lua", "Database/build_report.json"} {
+		if _, err := os.Stat(filepath.Join(base, removed)); err == nil {
+			t.Errorf("generated data file %s still exists", removed)
 		}
 	}
 }
@@ -128,10 +140,9 @@ func TestDungeonChainDatabaseContract(t *testing.T) {
 	}
 }
 
-func TestBookQuestListMatchesGeneratedDatabase(t *testing.T) {
+func TestBookQuestListContract(t *testing.T) {
 	base := root(t)
 	source := read(t, base, "Database/BookQuests.lua")
-	quests := read(t, base, "Database/ForeverQuests.lua")
 
 	expected := []string{
 		"78124", "78127", "78142", "78143", "78145", "78146", "78147", "78148", "78149", "79091",
@@ -151,9 +162,6 @@ func TestBookQuestListMatchesGeneratedDatabase(t *testing.T) {
 	for _, id := range expected {
 		if !found[id] {
 			t.Errorf("book quest list is missing %s", id)
-		}
-		if !strings.Contains(quests, "["+id+"] = {") {
-			t.Errorf("book quest %s is missing from Database/ForeverQuests.lua", id)
 		}
 		delete(found, id)
 	}
@@ -226,243 +234,179 @@ func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
 	}
 }
 
-func TestGeneratedDatabaseMatchesReportAndStableContracts(t *testing.T) {
+func TestRuntimeQuestDataAdapterContract(t *testing.T) {
 	base := root(t)
-	quests := read(t, base, "Database/ForeverQuests.lua")
-	metadata := read(t, base, "Database/Metadata.lua")
-	tagCorrections := read(t, base, "Database/QuestTagCorrections.lua")
-	eventPolicy := read(t, base, "Database/EventPolicy.lua")
-	var report struct {
-		Artifact struct {
-			Commit   string `json:"commit"`
-			SHA256   string `json:"sha256"`
-			Flavor   string `json:"flavor"`
-			Contract int    `json:"contract_version"`
-		} `json:"artifact"`
-		Policy struct {
-			Commit          string `json:"commit"`
-			EventWindows    int    `json:"event_windows"`
-			EventOverrides  int    `json:"event_overrides"`
-			DisabledEvents  int    `json:"disabled_events"`
-			WarEffortQuests int    `json:"war_effort_quests"`
-			LunarYears      int    `json:"lunar_years"`
-		} `json:"policy"`
-		PolicyCoverage struct {
-			YearlyMarked   int `json:"yearly_marked"`
-			InstanceStatic int `json:"instance_static"`
-		} `json:"policy_coverage"`
-		Counts struct {
-			Quests              int `json:"quests"`
-			QuestsWithCoords    int `json:"quests_with_coords"`
-			CoordPins           int `json:"coord_pins"`
-			QuestsWithTurnIns   int `json:"quests_with_turn_ins"`
-			TurnInNPCs          int `json:"turn_in_npcs"`
-			TurnInObjects       int `json:"turn_in_objects"`
-			InstanceQuests      int `json:"instance_quests"`
-			YearlyQuests        int `json:"yearly_quests"`
-			RepeatableQuests    int `json:"repeatable_quests"`
-			MonthlyQuests       int `json:"monthly_quests"`
-			BreadcrumbQuests    int `json:"breadcrumb_quests"`
-			QuestsWithRaces     int `json:"quests_with_races"`
-			QuestsWithClasses   int `json:"quests_with_classes"`
-			QuestsWithSkill     int `json:"quests_with_skill"`
-			QuestsWithPrereqs   int `json:"quests_with_prereqs"`
-			QuestsWithAltQuests int `json:"quests_with_alt_quests"`
-		} `json:"counts"`
-		StartGaps map[string]int `json:"start_gaps"`
-	}
-	if err := json.Unmarshal([]byte(read(t, base, "Database/build_report.json")), &report); err != nil {
-		t.Fatal(err)
-	}
-	if report.Artifact.Flavor != "Forever" || report.Artifact.Contract != 5 {
-		t.Fatalf("unexpected artifact contract: %+v", report.Artifact)
-	}
-	for _, content := range []string{quests, metadata, tagCorrections, eventPolicy} {
-		for _, header := range []string{"-- AUTO-GENERATED FILE", "-- DO NOT EDIT MANUALLY", "-- Generated by cmd/fqp build-db"} {
-			if !strings.Contains(content, header) {
-				t.Errorf("generated output missing %q", header)
-			}
-		}
-	}
-	if !strings.Contains(quests, "-- Source: QuestieDB-Forever") ||
-		!strings.Contains(quests, "-- Artifact commit: "+report.Artifact.Commit) ||
-		!strings.Contains(quests, "-- Artifact SHA-256: "+report.Artifact.SHA256) ||
-		!strings.Contains(quests, "-- Policy commit: "+report.Policy.Commit) {
-		t.Fatal("quest database headers disagree with the build report provenance")
-	}
+	source := read(t, base, "Database/QuestieData.lua")
 	for _, contract := range []string{
-		`source = "QuestieDB-Forever"`,
-		`artifactCommit = "` + report.Artifact.Commit + `"`,
-		`artifactSHA256 = "` + report.Artifact.SHA256 + `"`,
-		`policyCommit = "` + report.Policy.Commit + `"`,
-		`flavor = "Forever"`,
-		`contractVersion = 5`,
-		`questCount = ` + strconv.Itoa(report.Counts.Quests),
-		`coordCount = ` + strconv.Itoa(report.Counts.CoordPins),
+		"local REQUIRED_CONTRACT = 5",
+		"library.RequireContract(REQUIRED_CONTRACT)",
+		`library.flavor.name ~= "Forever"`,
+		`library.Support.Get("ZoneDB")`,
+		"areaIdToUiMapId",
+		"areaIdToUiMapIdOverride",
+		"subZoneToParentZone",
+		"subZoneToParentZoneOverride",
+		"private.dungeons",
+		"questDB.GetAllIds()",
+		"questDB.startedBy",
+		"questDB.finishedBy",
+		"questDB.requiredRaces",
+		"questDB.requiredClasses",
+		"questDB.zoneOrSort",
+		"npcDB.spawns",
+		"npcDB.waypoints",
+		"objectDB.spawns",
+		"objectDB.waypoints",
+		"itemDB.npcDrops",
+		"itemDB.objectDrops",
+		"record.mapID, record.x, record.y",
+		"ns.ByMap",
+		"ns.Metadata",
+		"startsFromItem",
+		"isInstanceQuest",
+		"isPvPQuest",
+		"isYearly",
+		"HOLIDAY_SORT_EVENTS",
+		"ns.QuestieBuildStats",
 	} {
-		if !strings.Contains(metadata, contract) {
-			t.Errorf("metadata missing %q", contract)
+		if !strings.Contains(source, contract) {
+			t.Errorf("Database/QuestieData.lua missing %q", contract)
 		}
 	}
-	if !strings.Contains(tagCorrections, "-- Policy commit: "+report.Policy.Commit) {
-		t.Fatal("tag correction output disagrees with the build report policy commit")
-	}
-	if !strings.Contains(eventPolicy, "-- Policy commit: "+report.Policy.Commit) {
-		t.Fatal("event policy output disagrees with the build report policy commit")
-	}
-	questPart := strings.SplitN(quests, "ns.ByMap = {", 2)[0]
-	questRows := regexp.MustCompile(`(?m)^\s*\[(\d+)\] = \{([^\n]*)`).FindAllStringSubmatch(questPart, -1)
-	if len(questRows) != report.Counts.Quests {
-		t.Fatalf("database has %d quest records, report says %d", len(questRows), report.Counts.Quests)
-	}
-	questSet := make(map[int]struct{}, len(questRows))
-	yearlySet := make(map[int]struct{})
-	withCoords := 0
-	for _, match := range questRows {
-		id, _ := strconv.Atoi(match[1])
-		questSet[id] = struct{}{}
-		if strings.Contains(match[2], "isYearly=true") {
-			yearlySet[id] = struct{}{}
-		}
-		if strings.Contains(match[2], "mapID=") {
-			withCoords++
+	for _, retired := range []string{"Database/ForeverQuests.lua", "cmd/fqp build-db", "QuestieDB-Forever.zip"} {
+		if strings.Contains(source, retired) {
+			t.Errorf("Database/QuestieData.lua still references retired data path %q", retired)
 		}
 	}
-	if withCoords != report.Counts.QuestsWithCoords {
-		t.Fatalf("database has %d quest records with coordinates, report says %d", withCoords, report.Counts.QuestsWithCoords)
-	}
-	byMap := strings.SplitN(quests, "ns.ByMap = {", 2)
-	if len(byMap) != 2 {
-		t.Fatal("generated database is missing its map index")
-	}
-	mapRows := regexp.MustCompile(`(?m)^\s*\[(\d+)\] = \{([^}]*)\}`).FindAllStringSubmatch(byMap[1], -1)
-	for _, row := range mapRows {
-		for _, value := range regexp.MustCompile(`\d+`).FindAllString(row[2], -1) {
-			id, _ := strconv.Atoi(value)
-			if _, exists := questSet[id]; !exists {
-				t.Errorf("map index references missing quest %d", id)
-			}
+}
+
+func TestStaticPolicyAndCustomDataContracts(t *testing.T) {
+	base := root(t)
+	eventPolicy := read(t, base, "Database/EventPolicy.lua")
+	for _, contract := range []string{
+		"-- CHECKED-IN STATIC DATA",
+		"ns.EventPolicy = {",
+		"byQuest = {",
+		"events = {",
+		"overrides = {",
+		"lunar = {",
+		"lunarYears = { first = 2019, last = 2028 }",
+		"disabled = {",
+		`["Darkmoon Faire"] = true`,
+		"warEffort = {",
+	} {
+		if !strings.Contains(eventPolicy, contract) {
+			t.Errorf("Database/EventPolicy.lua missing %q", contract)
 		}
 	}
-	flagCounts := map[string]int{
-		"isAttunement":    countMatches(questPart, `isAttunement=true`),
-		"isInstanceQuest": countMatches(questPart, `isInstanceQuest=true`),
-		"isYearly":        countMatches(questPart, `isYearly=true`),
-		"repeatable":      countMatches(questPart, `repeatable=true`),
-		"isMonthly":       countMatches(questPart, `isMonthly=true`),
-		"isBreadcrumb":    countMatches(questPart, `isBreadcrumb=true`),
-		"startsFromItem":  countMatches(questPart, `startsFromItem=true`),
+	if strings.Contains(eventPolicy, "AUTO-GENERATED FILE") || strings.Contains(eventPolicy, "cmd/fqp build-db") {
+		t.Fatal("Database/EventPolicy.lua is still marked as generated output")
 	}
-	if flagCounts["isAttunement"] != 0 {
-		t.Fatal("ATT-only isAttunement flag survived generation")
-	}
-	if flagCounts["isInstanceQuest"] != report.Counts.InstanceQuests {
-		t.Fatalf("isInstanceQuest count = %d, report says %d", flagCounts["isInstanceQuest"], report.Counts.InstanceQuests)
-	}
-	if flagCounts["isYearly"] != report.Counts.YearlyQuests {
-		t.Fatalf("isYearly count = %d, report says %d", flagCounts["isYearly"], report.Counts.YearlyQuests)
-	}
-	if flagCounts["repeatable"] != report.Counts.RepeatableQuests {
-		t.Fatalf("repeatable count = %d, report says %d", flagCounts["repeatable"], report.Counts.RepeatableQuests)
-	}
-	if flagCounts["isMonthly"] != report.Counts.MonthlyQuests {
-		t.Fatalf("isMonthly count = %d, report says %d", flagCounts["isMonthly"], report.Counts.MonthlyQuests)
-	}
-	if flagCounts["isBreadcrumb"] != report.Counts.BreadcrumbQuests {
-		t.Fatalf("isBreadcrumb count = %d, report says %d", flagCounts["isBreadcrumb"], report.Counts.BreadcrumbQuests)
-	}
-	if flagCounts["startsFromItem"] <= 0 {
-		t.Fatal("generation produced no item-drop quest starts")
-	}
-	if report.PolicyCoverage.YearlyMarked != report.Counts.YearlyQuests {
-		t.Fatalf("yearly policy coverage = %d, report counts %d", report.PolicyCoverage.YearlyMarked, report.Counts.YearlyQuests)
-	}
-	if report.PolicyCoverage.InstanceStatic != report.Counts.InstanceQuests {
-		t.Fatalf("instance policy coverage = %d, report counts %d", report.PolicyCoverage.InstanceStatic, report.Counts.InstanceQuests)
-	}
-	byQuestRows := regexp.MustCompile(`(?m)^\t\t\[(\d+)\] = "([^"]+)",$`).FindAllStringSubmatch(eventPolicy, -1)
-	byQuestEvent := make(map[int]string, len(byQuestRows))
-	referencedEvents := make(map[string]bool)
-	for _, row := range byQuestRows {
-		id, _ := strconv.Atoi(row[1])
-		if _, exists := yearlySet[id]; !exists {
-			t.Errorf("event policy maps non-yearly quest %d", id)
-		}
-		byQuestEvent[id] = row[2]
-		referencedEvents[row[2]] = true
-	}
-	for id := range yearlySet {
-		if _, exists := byQuestEvent[id]; !exists {
-			t.Errorf("yearly quest %d has no event mapping in EventPolicy.lua", id)
+	tagCorrections := read(t, base, "Database/QuestTagCorrections.lua")
+	for _, contract := range []string{
+		"-- CHECKED-IN STATIC DATA",
+		"ns.QuestTagCorrections = {",
+		"[17] = 81",
+		"[30567] = 98",
+	} {
+		if !strings.Contains(tagCorrections, contract) {
+			t.Errorf("Database/QuestTagCorrections.lua missing %q", contract)
 		}
 	}
-	eventsSection := luaSection(eventPolicy, "events")
-	overridesSection := luaSection(eventPolicy, "overrides")
-	lunarSection := luaSection(eventPolicy, "lunar")
-	disabledSection := luaSection(eventPolicy, "disabled")
-	warEffortSection := luaSection(eventPolicy, "warEffort")
-	for eventName := range referencedEvents {
-		if eventName == "Lunar Festival" {
-			if lunarSection == "" {
-				t.Error("Lunar Festival quests need a lunar year table")
+	if strings.Contains(tagCorrections, "AUTO-GENERATED FILE") || strings.Contains(tagCorrections, "cmd/fqp build-db") {
+		t.Fatal("Database/QuestTagCorrections.lua is still marked as generated output")
+	}
+	excluded := read(t, base, "Database/ExcludedQuests.lua")
+	for _, id := range []string{"[60860]", "[60870]", "[96339]", "[96383]"} {
+		if !strings.Contains(excluded, id) {
+			t.Errorf("Database/ExcludedQuests.lua lost custom exclusion %s", id)
+		}
+	}
+	for _, path := range []string{
+		"Database/BookQuests.lua",
+		"Database/ZoneLevels.lua",
+		"Database/BreadcrumbTargets.lua",
+		"Database/VanillaQuests.lua",
+	} {
+		if source := read(t, base, path); strings.TrimSpace(source) == "" {
+			t.Errorf("%s is empty", path)
+		}
+	}
+}
+
+func TestEventPolicyStaticInvariants(t *testing.T) {
+	base := root(t)
+	source := read(t, base, "Database/EventPolicy.lua")
+
+	byQuest := regexp.MustCompile(`(?m)^\t\t\[(\d+)\] = "([^"]+)",$`).FindAllStringSubmatch(source, -1)
+	if len(byQuest) == 0 {
+		t.Fatal("EventPolicy.byQuest is empty")
+	}
+	events := luaSection(source, "events")
+	overrides := luaSection(source, "overrides")
+	lunar := luaSection(source, "lunar")
+	disabled := luaSection(source, "disabled")
+	warEffort := luaSection(source, "warEffort")
+	if events == "" || lunar == "" || disabled == "" || warEffort == "" {
+		t.Fatal("EventPolicy is missing a required section")
+	}
+
+	referenced := map[string]bool{}
+	for _, row := range byQuest {
+		if strings.TrimSpace(row[2]) == "" {
+			t.Errorf("quest %s has an empty event name", row[1])
+		}
+		referenced[row[2]] = true
+	}
+	for event := range referenced {
+		if event == "Lunar Festival" {
+			if !strings.Contains(lunar, "= { {") {
+				t.Error("Lunar Festival has no year table")
 			}
 			continue
 		}
-		if !strings.Contains(eventsSection, `["`+eventName+`"] = { {`) &&
-			!strings.Contains(disabledSection, `["`+eventName+`"] = true`) {
-			t.Errorf("event %q has neither a window nor a disabled marker", eventName)
+		if !strings.Contains(events, `["`+event+`"] = { {`) &&
+			!strings.Contains(disabled, `["`+event+`"] = true`) {
+			t.Errorf("event %q has neither a window nor a disabled marker", event)
 		}
 	}
-	windowCount := countMatches(eventsSection, `(?m)^\t\t\["[^"]+"\] = \{ \{`)
-	if windowCount != report.Policy.EventWindows {
-		t.Errorf("event policy has %d windows, report says %d", windowCount, report.Policy.EventWindows)
+
+	windowPattern := `(?m)^\t\t\["[^"]+"\] = \{ \{ -?\d+, \d+, \d+, \d+ \}, \{ -?\d+, \d+, \d+, \d+ \} \},`
+	questWindowPattern := `(?m)^\t\t\[\d+\] = \{ \{ -?\d+, \d+, \d+, \d+ \}, \{ -?\d+, \d+, \d+, \d+ \} \},`
+	keyPattern := `(?m)^\t\t\[[^\]]+\] = `
+	if countMatches(events, keyPattern) != countMatches(events, windowPattern) {
+		t.Error("EventPolicy.events has a malformed or incomplete window")
 	}
-	overrideCount := countMatches(overridesSection, `(?m)^\t\t\[\d+\] = \{ \{`)
-	if overrideCount != report.Policy.EventOverrides {
-		t.Errorf("event policy has %d overrides, report says %d", overrideCount, report.Policy.EventOverrides)
+	if countMatches(overrides, keyPattern) != countMatches(overrides, questWindowPattern) {
+		t.Error("EventPolicy.overrides has a malformed or incomplete window")
 	}
-	lunarCount := countMatches(lunarSection, `(?m)^\t\t\[\d+\] = \{ \{`)
-	if lunarCount != report.Policy.LunarYears {
-		t.Errorf("event policy has %d lunar years, report says %d", lunarCount, report.Policy.LunarYears)
+	if countMatches(lunar, keyPattern) != countMatches(lunar, questWindowPattern) {
+		t.Error("EventPolicy.lunar has a malformed or incomplete window")
 	}
-	disabledCount := countMatches(disabledSection, `= true`)
-	if disabledCount != report.Policy.DisabledEvents {
-		t.Errorf("event policy has %d disabled events, report says %d", disabledCount, report.Policy.DisabledEvents)
+
+	lunarYears := regexp.MustCompile(`(?m)^\tlunarYears = \{ first = (\d+), last = (\d+) \},`).FindStringSubmatch(source)
+	if lunarYears == nil {
+		t.Fatal("EventPolicy.lunarYears is missing")
 	}
-	warEffortCount := countMatches(warEffortSection, `= true`)
-	if warEffortCount != report.Policy.WarEffortQuests {
-		t.Errorf("event policy has %d war effort quests, report says %d", warEffortCount, report.Policy.WarEffortQuests)
+	first, err := strconv.Atoi(lunarYears[1])
+	if err != nil {
+		t.Fatalf("EventPolicy.lunarYears.first is not numeric: %v", err)
 	}
+	last, err := strconv.Atoi(lunarYears[2])
+	if err != nil {
+		t.Fatalf("EventPolicy.lunarYears.last is not numeric: %v", err)
+	}
+	if first > last {
+		t.Fatalf("EventPolicy.lunarYears starts after it ends: %d > %d", first, last)
+	}
+
 	for _, questID := range []string{"8811", "8792"} {
-		if !strings.Contains(warEffortSection, "["+questID+"] = true") {
-			t.Errorf("war effort list is missing quest %s", questID)
+		if !strings.Contains(warEffort, "["+questID+"] = true") {
+			t.Errorf("EventPolicy.warEffort is missing quest %s", questID)
 		}
 	}
-	if strings.Contains(warEffortSection, "[8789] = true") {
+	if strings.Contains(warEffort, "[8789] = true") {
 		t.Error("8789 is not an AQ war effort quest")
-	}
-	if report.Counts.TurnInNPCs <= 0 || report.Counts.TurnInObjects <= 0 || report.Counts.QuestsWithTurnIns <= 0 {
-		t.Fatal("generation produced no turn-in targets")
-	}
-	for questID, pattern := range map[string]string{
-		"754":   `\[754\] = \{ zone=1412, mapID=1412, x=47\.52, y=63\.58`,
-		"8673":  `\[8673\] = \{[^\n]*isYearly=true`,
-		"17":    `\[17\] = \{[^\n]*isInstanceQuest=true`,
-		"96102": `\[96102\] = \{[^\n]*requireSkill=197`,
-		"123":   `\[123\] = \{[^\n]*startsFromItem=true`,
-		"184":   `\[184\] = \{[^\n]*startsFromItem=true`,
-	} {
-		if !regexp.MustCompile(pattern).MatchString(questPart) {
-			t.Errorf("quest %s does not match its generated-data contract", questID)
-		}
-	}
-	for _, retired := range []string{"attTitle", "isAttunement", "databaseCommit", "attCommit", "event=", "isDaily=", "isWeekly=", "isWorldQuest="} {
-		if strings.Contains(quests, retired) || strings.Contains(metadata, retired) {
-			t.Errorf("generated files contain retired field %q", retired)
-		}
-	}
-	if report.StartGaps["unmapped_zone"] != 0 || report.StartGaps["no_dungeon_entrance"] != 0 || report.StartGaps["missing_entity"] != 0 {
-		t.Fatalf("build report contains unresolved data errors: %v", report.StartGaps)
 	}
 }
 
@@ -486,7 +430,7 @@ func luaSection(text, name string) string {
 
 func TestWorkflowsRunGoToolsAndRetainLuaJITTestsWithoutPython(t *testing.T) {
 	base := root(t)
-	for _, workflow := range []string{"ci.yml", "release.yml", "update-questie-db.yml", "update-forever-interface.yml"} {
+	for _, workflow := range []string{"ci.yml", "release.yml", "update-forever-interface.yml"} {
 		text := read(t, base, filepath.Join(".github", "workflows", workflow))
 		if strings.Contains(text, "actions/setup-python") || strings.Contains(text, "python3 ") || strings.Contains(text, "pip install") {
 			t.Errorf("%s still depends on Python", workflow)
@@ -501,39 +445,11 @@ func TestWorkflowsRunGoToolsAndRetainLuaJITTestsWithoutPython(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(base, ".github", "workflows", "update-att-db.yml")); err == nil {
 		t.Fatal("obsolete ATT update workflow still exists")
 	}
-	releaseWorkflow := read(t, base, filepath.Join(".github", "workflows", "release.yml"))
-	if !strings.Contains(releaseWorkflow, "Database/ForeverQuests.lua Database/EventPolicy.lua") {
-		t.Error("release workflow does not treat EventPolicy.lua changes as release content")
-	}
-	ciWorkflow := read(t, base, filepath.Join(".github", "workflows", "ci.yml"))
-	if !strings.Contains(ciWorkflow, "Database/EventPolicy.lua") {
-		t.Error("CI does not validate EventPolicy.lua drift")
-	}
-	updateWorkflow := read(t, base, filepath.Join(".github", "workflows", "update-questie-db.yml"))
-	if !strings.Contains(updateWorkflow, "Database/EventPolicy.lua") {
-		t.Error("QuestieDB update workflow does not include EventPolicy.lua")
+	if _, err := os.Stat(filepath.Join(base, ".github", "workflows", "update-questie-db.yml")); err == nil {
+		t.Fatal("obsolete QuestieDB database update workflow still exists")
 	}
 	if strings.Contains(read(t, base, "go.mod"), "lupa") {
 		t.Fatal("Go module still depends on Lupa")
-	}
-}
-
-func TestQuestieDBUpdateUsesStableRelease(t *testing.T) {
-	base := root(t)
-	workflow := read(t, base, filepath.Join(".github", "workflows", "update-questie-db.yml"))
-	for _, expected := range []string{
-		"https://api.github.com/repos/Questie/QuestieDB/releases/latest",
-		`--questiedb-ref "$QUESTIEDB_REF"`,
-		"ref=${RELEASE_TAG}",
-	} {
-		if !strings.Contains(workflow, expected) {
-			t.Errorf("QuestieDB update workflow is missing %q", expected)
-		}
-	}
-	for _, retired := range []string{"releases/tags/preview", "--questiedb-ref preview"} {
-		if strings.Contains(workflow, retired) {
-			t.Errorf("QuestieDB update workflow still uses the preview artifact: %q", retired)
-		}
 	}
 }
 
@@ -557,22 +473,25 @@ func TestLuaFilesAndDocumentationDescribeGoTooling(t *testing.T) {
 			t.Error("active documentation still points to Python tools")
 		}
 	}
-	for _, command := range []string{"build-db", "release", "update-interface", "compile-addon", "repair-settings", "generate-icon"} {
+	for _, command := range []string{"release", "update-interface", "compile-addon", "repair-settings", "generate-icon"} {
 		if !strings.Contains(readme+development, "./cmd/fqp "+command) {
 			t.Errorf("documentation omits Go command %s", command)
 		}
 	}
-	if !strings.Contains(readme+development, "--questiedb") || !strings.Contains(readme+development, "QuestieDB") {
-		t.Error("documentation does not describe the QuestieDB build source")
+	if strings.Contains(readme+development, "./cmd/fqp build-db") || strings.Contains(readme+development, "--questiedb") {
+		t.Error("documentation still describes the retired QuestieDB build pipeline")
 	}
-	for _, path := range []string{"cmd/fqp/main.go", "internal/questdb/build.go", "internal/questiedb/artifact.go", "internal/questiepolicy/policy.go", "internal/release/release.go", "internal/foreverupdate/update.go", "internal/addontools/addontools.go"} {
+	if !strings.Contains(readme, "QuestieDB") || !strings.Contains(readme, "hard dependency") {
+		t.Error("README does not describe QuestieDB as a hard dependency")
+	}
+	for _, path := range []string{"cmd/fqp/main.go", "internal/release/release.go", "internal/foreverupdate/update.go", "internal/addontools/addontools.go"} {
 		if _, err := os.Stat(filepath.Join(base, path)); err != nil {
 			t.Errorf("missing Go implementation %s", path)
 		}
 	}
-	for _, retired := range []string{"internal/attdsl", "tools/att_dsl"} {
+	for _, retired := range []string{"internal/attdsl", "tools/att_dsl", "internal/questdb", "internal/questiedb", "internal/questiepolicy"} {
 		if _, err := os.Stat(filepath.Join(base, retired)); err == nil {
-			t.Errorf("obsolete ATT implementation still exists at %s", retired)
+			t.Errorf("obsolete implementation still exists at %s", retired)
 		}
 	}
 }

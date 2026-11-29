@@ -6,7 +6,6 @@ import (
 
 	"github.com/TylerAkins/forever-quest-markers/internal/addontools"
 	"github.com/TylerAkins/forever-quest-markers/internal/foreverupdate"
-	"github.com/TylerAkins/forever-quest-markers/internal/questdb"
 	"github.com/TylerAkins/forever-quest-markers/internal/release"
 )
 
@@ -19,8 +18,6 @@ func main() {
 	switch os.Args[1] {
 	case "generate-news":
 		err = release.GenerateNews(".")
-	case "build-db":
-		err = questdb.RunBuild(os.Args[2:], os.Stdout, os.Stderr)
 	case "release":
 		err = release.Run(os.Args[2:], os.Stdout)
 	case "update-interface":
@@ -41,6 +38,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fqp <release|generate-news|build-db|update-interface|compile-addon|repair-settings|generate-icon> [options]")
+	fmt.Fprintln(os.Stderr, "usage: fqp <generate-news|release|update-interface|compile-addon|repair-settings|generate-icon> [options]")
 	os.Exit(2)
 }

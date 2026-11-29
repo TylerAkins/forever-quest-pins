@@ -1,5 +1,5 @@
--- Quest IDs present in original Classic (vanilla). Generated from Questie's Classic quest database
--- (same list as ForeverQuestTint). Anything outside these ranges is new in WoW Forever.
+-- Quest IDs present in original Classic (vanilla). Checked in as static data and used to
+-- tint quests that are new in WoW Forever. Anything outside these ranges is treated as new.
 local _, ns = ...
 
 ns.VanillaQuestRanges = {

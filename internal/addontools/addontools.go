@@ -23,7 +23,7 @@ var rootFiles = []string{
 }
 
 var directories = []string{"Database", "Media"}
-var ignoredNames = map[string]bool{"build_report.json": true, ".DS_Store": true, "Thumbs.db": true, "__pycache__": true}
+var ignoredNames = map[string]bool{".DS_Store": true, "Thumbs.db": true, "__pycache__": true}
 
 func ProjectVersion(root string) string {
 	command := exec.Command("git", "describe", "--tags", "--always", "--dirty")

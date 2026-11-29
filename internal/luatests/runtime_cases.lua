@@ -1,5 +1,128 @@
 local cases = {}
 
+local function QuestieDataFixture(options)
+    options = options or {}
+    ns = {
+        L = setmetatable({}, { __index = function(_, key) return key end }),
+        EventPolicy = options.eventPolicy or { byQuest = {}, warEffort = {} },
+        QuestTagCorrections = options.tagCorrections or {},
+        DungeonChains = options.dungeonChains or { quests = {} },
+    }
+    local areaMap = options.areaMap or "return { [1429]=1429, [1436]=1436, [17]=1413, [1581]=291, [40]=1436 }"
+    local areaOverride = options.areaOverride or "return {}"
+    local subZoneMap = options.subZoneMap or "return { [9999]=1429 }"
+    local subZoneOverride = options.subZoneOverride or "return {}"
+    local dungeons = options.dungeons or {
+        [1581] = { "The Deadmines", {}, 40, { { 40, 42.5, 71.7 } } },
+    }
+    LibQuestieDB = {
+        contractVersion = options.contract or 5,
+        minSupportedContract = 1,
+        flavor = { name = options.flavor or "Forever" },
+        RequireContract = function(required)
+            if options.requireContract then
+                return options.requireContract(required)
+            end
+            return required <= (options.contract or 5)
+        end,
+        Support = {
+            Get = function(name)
+                if name ~= "ZoneDB" then return nil end
+                return {
+                    private = {
+                        areaIdToUiMapId = areaMap,
+                        areaIdToUiMapIdOverride = areaOverride,
+                        subZoneToParentZone = subZoneMap,
+                        subZoneToParentZoneOverride = subZoneOverride,
+                        dungeons = dungeons,
+                    },
+                }
+            end,
+        },
+    }
+    local quests = options.quests or {}
+    local npcs = options.npcs or {}
+    local objects = options.objects or {}
+    local items = options.items or {}
+    local function getter(source, field)
+        return function(id)
+            return source[id] and source[id][field]
+        end
+    end
+    QuestDB = {
+        GetAllIds = function()
+            local ids = {}
+            for id in pairs(quests) do ids[#ids + 1] = id end
+            table.sort(ids)
+            return ids
+        end,
+        name = getter(quests, "name"),
+        requiredLevel = getter(quests, "requiredLevel"),
+        requiredRaces = getter(quests, "requiredRaces"),
+        requiredClasses = getter(quests, "requiredClasses"),
+        zoneOrSort = getter(quests, "zoneOrSort"),
+        specialFlags = getter(quests, "specialFlags"),
+        questFlags = getter(quests, "questFlags"),
+        breadcrumbForQuestId = getter(quests, "breadcrumbForQuestId"),
+        startedBy = getter(quests, "startedBy"),
+        finishedBy = getter(quests, "finishedBy"),
+        preQuestGroup = getter(quests, "preQuestGroup"),
+        preQuestSingle = getter(quests, "preQuestSingle"),
+        breadcrumbs = getter(quests, "breadcrumbs"),
+        exclusiveTo = getter(quests, "exclusiveTo"),
+        requiredSkill = getter(quests, "requiredSkill"),
+    }
+    for key, fn in pairs(options.questDBOverrides or {}) do
+        QuestDB[key] = fn
+    end
+    NpcDB = {
+        Exists = function(id) return npcs[id] ~= nil end,
+        spawns = getter(npcs, "spawns"),
+        waypoints = getter(npcs, "waypoints"),
+    }
+    ObjectDB = {
+        Exists = function(id) return objects[id] ~= nil end,
+        spawns = getter(objects, "spawns"),
+        waypoints = getter(objects, "waypoints"),
+    }
+    ItemDB = {
+        Exists = function(id) return items[id] ~= nil end,
+        npcDrops = getter(items, "npcDrops"),
+        objectDrops = getter(items, "objectDrops"),
+    }
+    C_AddOns = {
+        GetAddOnMetadata = function(_, key)
+            if key == "Version" then return "1.1.7" end
+            if key == "X-BUILD-COMMIT" then return "fixture" end
+            return nil
+        end,
+    }
+    debugprofilestop = function() return os.clock() * 1000 end
+    assert(loadfile("Database/QuestieData.lua"))("ForeverQuestPins", ns)
+    return ns
+end
+
+local function QuestieQuest(overrides)
+    local quest = {
+        name = "Test Quest",
+        requiredLevel = 10,
+        requiredRaces = 0,
+        requiredClasses = 0,
+        zoneOrSort = 1429,
+        specialFlags = 0,
+        questFlags = 0,
+        breadcrumbForQuestId = 0,
+        startedBy = { { 100 }, {}, {} },
+        finishedBy = { { 101 }, {} },
+        preQuestGroup = {},
+        preQuestSingle = {},
+        breadcrumbs = {},
+        exclusiveTo = {},
+    }
+    for key, value in pairs(overrides or {}) do quest[key] = value end
+    return quest
+end
+
 -- Quest Finder tests load QuestFinder.lua alone, so mirror the eligibility
 -- policy it normally gets from Eligibility.lua.
 local function PlayerMatchesStub(data, faction)
@@ -5605,7 +5728,21 @@ cases["breadcrumbs_runtime.test_shipped_database_breadcrumb_edges"] = function()
             C_Map={GetBestMapForUnit=function() return playerMap end}
             ns.GetOption=function(key) return key~="debug" end
 
-assert(loadfile("Database/ForeverQuests.lua"))("ForeverQuestPins", ns)
+ns.Quests = {
+    [788] = { sourceQuestSingle = { 4641 } },
+    [4641] = { isBreadcrumb = true, mapID = 1458 },
+    [6383] = { sourceQuestSingle = { 742 } },
+    [742] = { isBreadcrumb = true, mapID = 1454 },
+    [1801] = { sourceQuestSingle = { 2996, 3001 } },
+    [2996] = { isBreadcrumb = true, mapID = 1454 },
+    [3001] = { isBreadcrumb = true, mapID = 1458 },
+    [1796] = { sourceQuestSingle = { 4737, 4739 } },
+    [4737] = { isBreadcrumb = true, mapID = 1454 },
+    [4739] = { isBreadcrumb = true, mapID = 1458 },
+    [6543] = { sourceQuestSingle = { 6542 } },
+    [6542] = { isBreadcrumb = true, mapID = 1442 },
+    [2] = { sourceQuestSingle = { 6383 } },
+}
 assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Breadcrumbs.lua"))("ForeverQuestPins", ns)
 
@@ -7751,6 +7888,262 @@ cases["eligibility_runtime.player_matches_checks_faction_race_and_class"] = func
     assert(ns.PlayerMatches({ classes = { 1 } }))
     assert(not ns.PlayerMatches({ classes = { 4 } }))
     assert(ns.PlayerMatches({ faction = "Both" }))
+end
+
+cases["questiedata_runtime.builds_records_and_map_index"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [1] = QuestieQuest({
+                name = "A Test Quest",
+                requiredLevel = 10,
+                requiredRaces = 1,
+                requiredClasses = 1,
+                zoneOrSort = 1429,
+                specialFlags = 5,
+                questFlags = 64,
+                breadcrumbForQuestId = 7,
+                preQuestGroup = { 2, 3 },
+                preQuestSingle = { 4 },
+                breadcrumbs = { 5, 4 },
+                exclusiveTo = { 6 },
+                requiredSkill = { 185, 1 },
+            }),
+        },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 50, 60 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 51, 61 } } }, waypoints = {} },
+        },
+    })
+    assert(not ns.QuestieDBError, ns.QuestieDBError)
+    local record = assert(ns.Quests[1])
+    assert(record.title == "A Test Quest")
+    assert(record.minLevel == 10)
+    assert(record.zone == 1429 and record.mapID == 1429)
+    assert(record.x == 50 and record.y == 60)
+    assert(record.qg == 100 and record.qgs == nil)
+    assert(record.turnIns[1] == 101)
+    assert(record.sourceQuestGroup[1] == 2 and record.sourceQuestGroup[2] == 3)
+    assert(record.sourceQuestSingle[1] == 4 and record.sourceQuestSingle[2] == 5)
+    assert(record.sourceQuestNumRequired == 1)
+    assert(record.altQuests[1] == 6)
+    assert(record.races[1] == 1 and record.faction == "Alliance")
+    assert(record.classes[1] == 1)
+    assert(record.requireSkill == 185)
+    assert(record.repeatable == true)
+    assert(record.isMonthly == true)
+    assert(record.isBreadcrumb == true)
+    assert(record.isInstanceQuest == true)
+    assert(record.startsFromItem == nil)
+    assert(ns.ByMap[1429][1] == 1)
+end
+
+cases["questiedata_runtime.item_start_uses_drop_spawn"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [2] = QuestieQuest({
+                startedBy = { {}, {}, { 500 } },
+                finishedBy = { { 101 }, {} },
+            }),
+        },
+        items = {
+            [500] = { npcDrops = { 200 }, objectDrops = {} },
+        },
+        npcs = {
+            [200] = { spawns = { [1436] = { { 40, 50 } } }, waypoints = {} },
+            [101] = { spawns = { [1436] = { { 41, 51 } } }, waypoints = {} },
+        },
+    })
+    local record = assert(ns.Quests[2])
+    assert(record.startsFromItem == true)
+    assert(record.mapID == 1436 and record.x == 40 and record.y == 50)
+    assert(record.qg == nil and record.qgs == nil)
+end
+
+cases["questiedata_runtime.dungeon_spawn_uses_entrance"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [3] = QuestieQuest({
+                startedBy = { { 300 }, {}, {} },
+                finishedBy = { { 101 }, {} },
+            }),
+        },
+        npcs = {
+            [300] = { spawns = { [1581] = { { -1, -1 } } }, waypoints = {} },
+            [101] = { spawns = { [1436] = { { 1, 1 } } }, waypoints = {} },
+        },
+    })
+    local record = assert(ns.Quests[3])
+    assert(record.mapID == 1436 and record.x == 42.5 and record.y == 71.7)
+end
+
+cases["questiedata_runtime.multiple_spawns_build_one_entry_per_map"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [14] = QuestieQuest({
+                startedBy = { { 400 }, {}, {} },
+                finishedBy = { {}, {} },
+            }),
+        },
+        npcs = {
+            [400] = {
+                spawns = {
+                    [1429] = { { 10, 20 }, { 11, 21 } },
+                    [1436] = { { 30, 40 } },
+                },
+                waypoints = {},
+            },
+        },
+    })
+    local record = assert(ns.Quests[14])
+    assert(record.mapID == 1429 and record.x == 10 and record.y == 20)
+    assert(#record.coords == 2)
+    assert(record.coords[1][1] == 11 and record.coords[1][3] == 1429)
+    assert(record.coords[2][1] == 30 and record.coords[2][3] == 1436)
+    assert(#ns.ByMap[1429] == 1 and ns.ByMap[1429][1] == 14)
+    assert(#ns.ByMap[1436] == 1 and ns.ByMap[1436][1] == 14)
+end
+
+cases["questiedata_runtime.empty_or_invalid_spawn_zone_falls_back_to_waypoint"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [15] = QuestieQuest({
+                startedBy = { { 400 }, {}, {} },
+                finishedBy = { {}, {} },
+            }),
+        },
+        npcs = {
+            [400] = {
+                spawns = { [1429] = {}, [1436] = { {} } },
+                waypoints = { [1429] = { { { 10, 20 }, { 30, 40 } } } },
+            },
+        },
+    })
+    local record = assert(ns.Quests[15])
+    assert(record.mapID == 1429 and record.x == 10 and record.y == 20)
+end
+
+cases["questiedata_runtime.unmapped_spawn_point_does_not_fall_back_to_waypoint"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [16] = QuestieQuest({
+                startedBy = { { 401 }, {}, {} },
+                finishedBy = { {}, {} },
+            }),
+        },
+        npcs = {
+            [401] = {
+                spawns = { [9998] = { { 10, 20 } } },
+                waypoints = { [1429] = { { { 30, 40 } } } },
+            },
+        },
+    })
+    local record = assert(ns.Quests[16])
+    assert(record.mapID == nil and record.x == nil and record.y == nil)
+    assert(ns.QuestieBuildStats.reasons.unmapped_zone == 1)
+end
+
+cases["questiedata_runtime.per_quest_failure_skips_only_bad_record"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [1] = QuestieQuest(),
+            [2] = QuestieQuest(),
+        },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 50, 60 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 51, 61 } } }, waypoints = {} },
+        },
+        questDBOverrides = {
+            startedBy = function(id)
+                if id == 2 then
+                    error("bad record")
+                end
+                return { { 100 }, {}, {} }
+            end,
+        },
+    })
+    assert(ns.QuestieBuildStats.buildErrors == 1)
+    assert(ns.QuestieBuildStats.firstBuildError.id == 2)
+    assert(ns.Quests[1] and ns.Quests[1].mapID == 1429)
+    assert(ns.Quests[2] and ns.Quests[2].mapID == nil)
+    assert(ns.Quests[2].title == "Test Quest")
+    assert(#ns.ByMap[1429] == 1 and ns.ByMap[1429][1] == 1)
+end
+
+cases["questiedata_runtime.waypoint_fallback_and_dedup"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [4] = QuestieQuest({
+                startedBy = { { 400, 401 }, {}, {} },
+                finishedBy = { { 101 }, {} },
+            }),
+        },
+        npcs = {
+            [400] = { spawns = {}, waypoints = { [1429] = { { { 10, 20 }, { 30, 40 } } } } },
+            [401] = { spawns = { [1429] = { { 10, 20 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 1, 1 } } }, waypoints = {} },
+        },
+    })
+    local record = assert(ns.Quests[4])
+    assert(record.mapID == 1429 and record.x == 10 and record.y == 20)
+    assert(record.coords == nil)
+    assert(record.qgs[1] == 400 and record.qgs[2] == 401)
+end
+
+cases["questiedata_runtime.holiday_sort_and_static_override"] = function()
+    local policy = { byQuest = { [6] = "Hallow's End" }, warEffort = {} }
+    local ns = QuestieDataFixture({
+        eventPolicy = policy,
+        quests = {
+            [5] = QuestieQuest({ zoneOrSort = -404 }),
+            [6] = QuestieQuest({ zoneOrSort = -22 }),
+            [7] = QuestieQuest({ zoneOrSort = 1429 }),
+        },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 1, 1 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 2, 2 } } }, waypoints = {} },
+        },
+    })
+    assert(ns.Quests[5].isYearly == true)
+    assert(policy.byQuest[5] == "Winter Veil")
+    assert(ns.Quests[6].isYearly == true)
+    assert(policy.byQuest[6] == "Hallow's End")
+    assert(ns.Quests[7].isYearly == nil)
+    assert(policy.byQuest[7] == nil)
+end
+
+cases["questiedata_runtime.instance_and_pvp_derivation"] = function()
+    local ns = QuestieDataFixture({
+        tagCorrections = { [9] = 98, [10] = 41 },
+        quests = {
+            [8] = QuestieQuest({ zoneOrSort = 1581 }),
+            [9] = QuestieQuest({ zoneOrSort = 1429 }),
+            [10] = QuestieQuest({ zoneOrSort = 1429 }),
+            [11] = QuestieQuest({ zoneOrSort = -25 }),
+            [12] = QuestieQuest({ zoneOrSort = -365 }),
+        },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 1, 1 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 2, 2 } } }, waypoints = {} },
+        },
+    })
+    assert(ns.Quests[8].isInstanceQuest == true, "dungeon zone")
+    assert(ns.Quests[9].isInstanceQuest == true, "static tag correction")
+    assert(ns.Quests[10].isPvPQuest == true, "static PvP correction")
+    assert(ns.Quests[11].isPvPQuest == true, "battleground sort")
+    assert(ns.Quests[12].isWarEffort == true, "war effort sort")
+end
+
+cases["questiedata_runtime.rejects_incompatible_contract"] = function()
+    local ns = QuestieDataFixture({
+        contract = 4,
+        requireContract = function()
+            return false, "contract mismatch"
+        end,
+        quests = { [1] = QuestieQuest() },
+    })
+    assert(ns.QuestieDBError == "contract mismatch")
+    assert(next(ns.Quests) == nil)
+    assert(next(ns.ByMap) == nil)
 end
 
 local name = assert(os.getenv("FQP_LUA_CASE"), "FQP_LUA_CASE is required")

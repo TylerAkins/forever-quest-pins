@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Forever Quest Pins
-## Notes: Colored ! start markers on the Forever map for unaccepted quests, plus quest icons on NPC nameplates.
+## Notes: Colored ! start markers on the Forever map for unaccepted quests, plus quest icons on NPC nameplates. Requires QuestieDB.
 ## Author: Tyler Akins
 ## Version: @project-version@
 ## X-License: GPL-3.0-or-later
@@ -12,20 +12,20 @@
 ## SavedVariables: ForeverQuestPinsDB, ForeverQuestPinsDB_Settings
 ## SavedVariablesPerCharacter: ForeverQuestPinsCharDB, ForeverQuestPinsCharacterSettings
 ## IconTexture: Interface\GossipFrame\AvailableQuestIcon
+## Dependencies: QuestieDB
 ## OptionalDeps: TomTom, Spoken, Spoken_Quests
 ## DefaultState: enabled
 
-Database\Metadata.lua
-Database\ForeverQuests.lua
-Database\QuestTagCorrections.lua
+Localization.lua
 Database\EventPolicy.lua
+Database\QuestTagCorrections.lua
 Database\DungeonChains.lua
+Database\QuestieData.lua
 Database\ExcludedQuests.lua
 Database\VanillaQuests.lua
 Database\BookQuests.lua
 Database\ZoneLevels.lua
 Database\BreadcrumbTargets.lua
-Localization.lua
 Config.lua
 Sparkle.lua
 WhatsNew.lua

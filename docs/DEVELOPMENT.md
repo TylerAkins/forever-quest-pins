@@ -14,7 +14,7 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Sparkle.lua` | Native quest item sparkle CVar, login and graphics-change reapply, combat deferral |
 | `HiddenQuests.lua` | Per-character Shift-click hidden quest pins, stored in the account DB under `hiddenQuests["Name-Surname"]`; pre-1.1.0 realm-keyed buckets are adopted on first access |
 | `Eligibility.lua` | Completion, log, source quests, NPC-offered quests |
-| `Events.lua` | Holiday windows and AQ war effort phase state from generated policy |
+| `Events.lua` | Holiday windows and AQ war effort phase state from checked-in policy |
 | `MapPins.lua` | World-map start pins |
 | `Nameplates.lua` | Quest start, turn-in, and objective icons on NPC nameplates |
 | `Waypoints.lua` | Optional Blizzard / TomTom navigation and selected quest lifecycle |
@@ -29,16 +29,14 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Localization.lua` | English source keys and translation tables for supported client locales |
 | `AutoQuests.lua` | Optional auto-accept / auto-turn-in |
 | `Core.lua` | Events and refresh |
-| `Database/ForeverQuests.lua` | Generated quest records (do not edit by hand) |
-| `Database/Metadata.lua` | Pinned QuestieDB artifact, checksum, policy commit, and counts |
-| `Database/QuestTagCorrections.lua` | Generated static instance-tag corrections |
+| `Database/QuestieData.lua` | Runtime adapter that builds `ns.Quests` and `ns.ByMap` from QuestieDB at load |
+| `Database/EventPolicy.lua` | Checked-in holiday windows, per-quest overrides, Lunar Festival years, disabled events, and AQ war effort fallback |
+| `Database/QuestTagCorrections.lua` | Checked-in instance and PvP quest tag corrections |
 | `Database/DungeonChains.lua` | Generated dungeon quests and required pre-quest chains from ForeverDungeonJournal |
-| `Database/EventPolicy.lua` | Generated holiday windows, per-quest overrides, Lunar Festival years, and AQ war effort IDs |
 | `Database/BookQuests.lua` | Hand-maintained library book pickup quest IDs for the collectible book category |
 | `Database/ZoneLevels.lua` | Hand-maintained zone level ranges copied from Leatrix Maps |
 | `Database/BreadcrumbTargets.lua` | Hand-maintained breadcrumb quest to target-zone overrides |
 | `Database/ExcludedQuests.lua` | Hand-maintained quest IDs that should never show map pins |
-| `Database/build_report.json` | Build stats (not shipped in the player zip) |
 | `VERSION` | Current stable release used by automated version checks |
 | `RELEASE_NOTES.md` | Curated notes for only the current release |
 | `Media/QuestAvailable.tga` | Yellow fallback bang if `QuestNormal` fails |
@@ -46,41 +44,32 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Media/QuestRepeatable.tga` | Blue fallback if the tinted `QuestNormal` atlas cannot be used |
 | `Media/QuestAttunement.tga` | Red-orange fallback for dungeon and raid quests |
 | `cmd/fqp` | Go command-line entry point for repository tools |
-| `internal/questiedb/` | QuestieDB TOC, CBOR, entity, zone, and dungeon readers |
-| `internal/questiepolicy/` | Questie holiday and instance-tag policy parser |
-| `internal/questdb/` | Merge, start resolution, schema mapping, emitter, and report |
-| `internal/release/` | Prepares database releases and validates automated patch releases |
+| `internal/release/` | Validates automated patch releases |
 | `internal/foreverupdate/` | Blizzard build feed to TOC compatibility release |
 | `internal/addontools/` | Addon compiler, settings repair, and fallback TGA generation |
 | `.pkgmeta` | [BigWigs packager](https://github.com/BigWigsMods/packager) rules |
 
 ## Database
 
-Quest coordinates, starters, turn-in targets, and restrictions come from the latest stable [QuestieDB](https://github.com/Questie/QuestieDB) Forever release artifact. Holiday membership, event windows, the AQ war effort quest list, and instance-tag corrections come from [Questie](https://github.com/Questie/Questie).
+Quest coordinates, starters, turn-in targets, and restrictions are read from [QuestieDB](https://github.com/Questie/QuestieDB) Forever data at addon load. QuestieDB is a hard dependency (`## Dependencies: QuestieDB`) and the adapter requires contract 5. There is no committed quest table and no database build step.
 
-```bash
-go run ./cmd/fqp build-db \
-  --questiedb /path/to/QuestieDB-Forever.zip \
-  --questiedb-sha 516ae36419d5ac7c9876b8775233babd11a7039e984b711d3afacaddad04e171 \
-  --questiedb-ref v1.1.7 \
-  --questie /path/to/Questie \
-  --questie-sha d0b0e89ac228e380e139f1c524408507e6d4fe1b \
-  --out Database
-```
+`Database/QuestieData.lua` runs after the checked-in policy files and builds the same `ns.Quests[questID]` records and `ns.ByMap[mapID]` lists the rest of the addon uses. It reads QuestieDB's `QuestDB`, `NpcDB`, `ObjectDB`, and `ItemDB` getters plus the `ZoneDB` support tables. The build is eager and synchronous: about 6,000 Forever quests take roughly 65 ms under LuaJIT on a development machine, and the result is kept for the session. `/reload` rebuilds it, so a QuestieDB update applies without an addon release.
 
-`--questiedb` accepts the release zip or an extracted directory. A second run on the same artifact and policy commit produces the same bytes. `Database/Metadata.lua` records the artifact SHA-256, build commit, policy commit, contract version, and counts. `Database/QuestTagCorrections.lua` is loaded before `Eligibility.lua` and gives the runtime a static instance hint when `C_QuestLog.GetQuestTagInfo` is missing or slow.
+The adapter keeps the old record shape. `sourceQuestGroup` is AND, `sourceQuestSingle` is OR with `sourceQuestNumRequired`, `coords` holds additional spawn points, and `zone` is QuestieDB's assigned quest zone resolved to a UiMapID. Coordless records stay in the index for tooltips and prerequisites but are excluded from `ns.ByMap`; gossip-learned starts fill their coordinates at runtime. `startsFromItem` marks quests whose only starter is an item that NPCs or objects drop. Turn-in NPC and object ids are shown on NPC tooltips when the quest is active and complete. Nameplate objective icons use the client's unit tooltip (`C_TooltipInfo.GetUnit`) instead of generated objective NPC data.
 
-`Database/EventPolicy.lua` is generated from Questie's Era event data. It carries year-less `{ month, day, hour, minute }` windows, per-quest overrides such as the Winter Veil presents, Questie's Lunar Festival year table, and the `AQWarEffortQuests` IDs. The build fails if a yearly quest has no event name or a referenced event has neither a window nor a disabled marker. Darkmoon Faire is emitted as disabled: Questie skips it on Forever, it has no importable faire window, and most of its records mix Mulgore and Elwynn coordinates. Lunar Festival windows end at Questie's pinned year; later years hide with `lunar-year-unknown` instead of failing the build.
+QuestieDB has no holiday calendar, so `Database/EventPolicy.lua` is checked in. It carries year-less `{ month, day, hour, minute }` windows, per-quest overrides such as the Winter Veil presents, the Lunar Festival year table, disabled events, and the AQ war effort fallback list. The data was originally derived from Questie and is frozen here. Holiday membership is derived first from QuestieDB quest sort keys; `byQuest` is the override/fallback for quests whose sort key is generic or non-holiday. Darkmoon Faire stays disabled: it has no Forever faire window and most of its records mix Mulgore and Elwynn coordinates. Lunar Festival windows end at the pinned year; later years hide with `lunar-year-unknown`.
 
-`Database/BookQuests.lua` is hand-maintained. The generated artifact has no objective text, so the build cannot reliably identify the library pickup quests. The list matches the quests whose objective is "Collect '<book title>' and bring it to ..." and excludes the Friend of the Library turn-ins (78150, 79536, 82208, 84394). `TestBookQuestListMatchesGeneratedDatabase` pins the 40 IDs, checks that each exists in `Database/ForeverQuests.lua`, and fails when the list or generated data diverges.
+`Database/QuestTagCorrections.lua` is checked in because QuestieDB has no equivalent static tag field for every quest. It was originally derived from Questie and is frozen here. It gives the runtime a static dungeon, raid, or PvP hint when `C_QuestLog.GetQuestTagInfo` is missing or slow. The adapter also derives instance status from the raid flag, a dungeon quest zone, and `Database/DungeonChains.lua`; the client tag API remains the first check.
+
+`Database/BookQuests.lua` is hand-maintained. QuestieDB quest records still do not identify the library pickup quests reliably. The list matches the quests whose objective is "Collect '<book title>' and bring it to ..." and excludes the Friend of the Library turn-ins (78150, 79536, 82208, 84394). `TestBookQuestListContract` pins the 40 IDs and fails when the list changes.
 
 `Database/ZoneLevels.lua` is hand-maintained from Leatrix Maps' "Level range table" under **Show zone levels**. Quest Finder prefers these ranges. City entries are `false`, which suppresses a computed range. Maps Leatrix does not list fall back to the minimum levels of quests with starts in that zone.
 
 `Database/BreadcrumbTargets.lua` is hand-maintained. Quest Finder derives a breadcrumb's target zone from the follow-up quests that list it in `sourceQuestSingle` or `sourceQuestGroup`. Add an override there when the follow-up starts outside the zone the breadcrumb is meant for, or when the follow-up is missing. Values are a UiMapID or a list of map IDs.
 
-Quest Finder's Loremaster bar counts quests assigned to the selected zone, including chain steps with no start coordinates. It uses Questie's `zone` field first and falls back to start coordinates for records without one. It keeps quests that match the player's faction, race, and class, and excludes repeatable, monthly, seasonal, and profession quests. Completed counts come from the quest completion API.
+`Database/ExcludedQuests.lua` is hand-maintained and remains the source of truth for quests that should never show map pins. The QuestieDB conversion does not replace or regenerate it.
 
-The generated records separate prerequisites into AND (`sourceQuestGroup`) and OR (`sourceQuestSingle`, required count 1) lists. Coordless records stay in the database for tooltips and prerequisites but are excluded from `ns.ByMap`; gossip-learned starts fill their coordinates at runtime. Each record also carries Questie's assigned quest zone as `zone` when it maps to a UiMapID, so Quest Finder can count chain steps without start coordinates. `startsFromItem` marks quests whose only starter is an item that NPCs or objects drop, which the **Show item drop quest pins** filter uses. Turn-in NPC and object ids are compiled into the database and shown on NPC tooltips when the quest is active and complete. Nameplate objective icons use the client's unit tooltip (`C_TooltipInfo.GetUnit`) instead of generated objective NPC data.
+Quest Finder's Loremaster bar counts quests assigned to the selected zone, including chain steps with no start coordinates. It uses the record's `zone` first and falls back to start coordinates. It keeps quests that match the player's faction, race, and class, and excludes repeatable, monthly, seasonal, and profession quests. Completed counts come from the quest completion API.
 
 `Database/DungeonChains.lua` comes from a local ForeverDungeonJournal install, not QuestieDB. It carries each dungeon's quest list, the required pre-quest chain, and the journal's start coordinates. Regenerate it after a journal update:
 
@@ -92,29 +81,9 @@ luajit tools/generate-dungeon-chains.lua \
 
 The addon marks chain quests as dungeon quests, so a normal outdoor pre-quest that unlocks a dungeon step uses the dungeon pin color and the **Show dungeon / raid quest pins** filter.
 
-Optional parity review against an older database:
+### QuestieDB updates
 
-```bash
-go run ./cmd/fqp build-db ... --out Database --baseline /path/to/old/ForeverQuests.lua
-```
-
-This adds recovered/lost starts, coordinate changes, flag changes, and conflicts to `Database/build_report.json`. The committed build report omits the baseline so it can be reproduced from the pinned inputs.
-
-### Automated updates
-
-Workflow **Update QuestieDB database** (`.github/workflows/update-questie-db.yml`):
-
-- Wednesday, Friday, Saturday, and Sunday at 06:00 UTC and on manual **Run workflow**
-- Resolves the latest non-prerelease QuestieDB release and fails when none exists
-- Downloads that stable `v*` Forever artifact and records its tag and SHA-256 in the PR
-- Checks out Questie at the policy commit already pinned in `Database/Metadata.lua`
-- Opens a versioned PR only when `Database/ForeverQuests.lua` or `Database/EventPolicy.lua` changed; artifact SHA-only updates with no data diff are ignored
-- Closes its existing `questie-db-update` PR if regenerated quest records return to the version already on `main`
-- Bumps the patch version and updates `CHANGELOG.md` and the current `RELEASE_NOTES.md`
-- Publishes the prepared GitHub and CurseForge release after a human reviews and merges the PR
-- Needs **Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests**
-
-It never pushes generated data straight to `main` or merges its own PR.
+QuestieDB releases do not require an addon build or release. Install the new QuestieDB version and `/reload`; the adapter reads the installed data. The client still enforces the hard dependency, so QuestieDB must be present and enabled.
 
 ## Forever interface updates
 
@@ -136,9 +105,9 @@ go test ./...
 go vet ./...
 ```
 
-The Go Lua-runtime tests require LuaJIT on `PATH`. On macOS with Homebrew, install it with `brew install luajit`; CI installs the Ubuntu `luajit` package.
+The Go Lua-runtime tests require LuaJIT on `PATH`. On macOS with Homebrew, install it with `brew install luajit`; CI installs the Ubuntu `luajit` package. The QuestieDB adapter tests use mocked `QuestDB`/`NpcDB`/`ObjectDB`/`ItemDB` getters and zone support strings, so they run without a game client or a QuestieDB install.
 
-CI (`validate`) runs the Go tests, checks release intent, and dry-runs the packager. Database regeneration runs in the automated update workflow, not CI.
+CI (`validate`) runs the Go tests, checks release intent, and dry-runs the packager. The quest index is built from QuestieDB at runtime; there is no database regeneration step.
 
 ## Localization
 
@@ -146,13 +115,15 @@ CI (`validate`) runs the Go tests, checks release intent, and dry-runs the packa
 
 Add player-facing text through `ns.L["..."]` and add the same English key to every locale table. `TestEveryLocaleCoversEveryUsedString` scans the Lua files listed in the TOC and fails when a locale misses a key that code uses. The Lua runtime tests also check placeholder order, `/fqp` command names, and that every Spanish key exists in each other locale.
 
+The fail-fast QuestieDB dependency and contract diagnostics in `Database/QuestieData.lua` stay in English: they name an addon installation problem and appear only when the quest index cannot be built.
+
 Keep format placeholders (`%s`, `%d`, `%%`) in the same order, keep `/fqp` command names unchanged, and keep color codes such as `|cffffd100` intact. `Quest Finder`, `Blizzard`, `Wowhead`, `Questie`, and `TomTom` stay in English. Translate `Loremaster` with the official World of Warcraft term for the locale.
 
 Contributor requirements and the supported locale list are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Local builds
 
-After editing `CHANGELOG.md` for a player-facing release, run `go run ./cmd/fqp generate-news` and include `WhatsNew.lua` in the change. The generator selects the latest release with player-facing entries and omits QuestieDB artifact and quest-count entries. Database-only releases therefore do not produce a new chat announcement. The Go tests check that the generated file is current.
+After editing `CHANGELOG.md` for a player-facing release, run `go run ./cmd/fqp generate-news` and include `WhatsNew.lua` in the change. The generator selects the latest release with player-facing entries. The Go tests check that the generated file is current.
 
 Build a clean, directly installable addon folder with:
 
@@ -168,7 +139,7 @@ Use `go run ./cmd/fqp compile-addon --dry-run` to list the files without changin
 
 Run the Blizzard compatibility updater with `go run ./cmd/fqp update-interface`. It fetches the current `wow_classic_beta` version feed and prepares release files only when the interface changes. Use `--versions-file /path/to/feed` to test a saved response, or `--dry-run` to preview it.
 
-Prepare or validate release metadata with `go run ./cmd/fqp release prepare --base-version VERSION`, `go run ./cmd/fqp release validate-notes --version VERSION`, `go run ./cmd/fqp release validate ...`, or `go run ./cmd/fqp release validate-tag ...`. The automated workflows use the validation commands when deciding whether a reviewed patch release is valid.
+Validate release metadata with `go run ./cmd/fqp release validate-notes --version VERSION`, `go run ./cmd/fqp release validate ...`, or `go run ./cmd/fqp release validate-tag ...`. The automated workflows use the validation commands when deciding whether a reviewed patch release is valid.
 
 Regenerate fallback textures with `go run ./cmd/fqp generate-icon`. Repair local account settings with `go run ./cmd/fqp repair-settings --addon /path/to/ForeverQuestPins --saved /path/to/SavedVariables/ForeverQuestPins.lua`; add `--apply` only after closing WoW completely. The tool previews by default and never modifies the saved settings file.
 
@@ -176,16 +147,18 @@ Regenerate fallback textures with `go run ./cmd/fqp generate-icon`. Repair local
 
 | Channel | Trigger | Result |
 |---------|---------|--------|
-| Stable | Push an annotated `v*` tag, or merge a prepared quest database/interface PR | Numbered GitHub Release and CurseForge package |
+| Stable | Push an annotated `v*` tag, or merge a prepared Forever Interface PR | Numbered GitHub Release and CurseForge package |
 | Preview | Merge to `main` or manually run the Release workflow | Commit-specific GitHub Actions artifact |
 
 Only stable tags are distributed to players. Preview builds are for testing and do not push or move a Git tag. Do not point players at GitHub's “Source code” archives; the packager zip is the installable addon.
 
-`.pkgmeta` ships addon Lua, `Database/*.lua`, `Media/`, `LICENSE`, `README.md`, `ATTRIBUTION.md`, `CHANGELOG.md`, and `RELEASE_NOTES.md`. It does **not** ship `VERSION`, `CURSEFORGE_DESCRIPTION.md`, `tests/`, `cmd/`, `internal/`, `.github/`, or `build_report.json`.
+`.pkgmeta` ships addon Lua, `Database/*.lua`, `Media/`, `LICENSE`, `README.md`, `ATTRIBUTION.md`, `CHANGELOG.md`, and `RELEASE_NOTES.md`. It does **not** ship `VERSION`, `CURSEFORGE_DESCRIPTION.md`, `tests/`, `cmd/`, `internal/`, or `.github/`.
 
-The packager uploads `RELEASE_NOTES.md` as the release changelog instead of generating notes from Git commits. This prevents commit metadata from appearing on CurseForge and avoids publishing the full release history. Automated database and Forever Interface PRs replace this file with only their prepared release entry. CI requires that entry to match `VERSION` and rejects email addresses.
+The packager uploads `RELEASE_NOTES.md` as the release changelog instead of generating notes from Git commits. This prevents commit metadata from appearing on CurseForge and avoids publishing the full release history. Automated Forever Interface PRs replace this file with only their prepared release entry. CI requires that entry to match `VERSION` and rejects email addresses.
 
-All stable releases must update `VERSION` to match the tag. Automated database and Forever Interface PRs do this, and merging either creates the tag. If both prepare the same patch concurrently, merge one and manually rerun the other updater so its fixed PR refreshes against the new `main`. For other releases, update `VERSION`, `CHANGELOG.md`, and `RELEASE_NOTES.md` in the release PR before creating the tag.
+All stable releases must update `VERSION` to match the tag. Automated Forever Interface PRs do this, and merging one creates the tag. For other releases, including changes to checked-in policy or custom data, update `VERSION`, `CHANGELOG.md`, and `RELEASE_NOTES.md` in the release PR before creating the tag.
+
+Normal feature, policy, and documentation PRs may merge without changing `VERSION`. CI only enforces release preparation when the TOC Interface value changes. Maintainers decide when to tag a stable release.
 
 ## CurseForge
 
@@ -195,14 +168,15 @@ Project configuration:
 
 1. Set **Source Code** to the public GitHub repository.
 2. Set **Automatic Packaging** to package new tagged commits, not all commits.
-3. Generate a dedicated CurseForge API token for the repository webhook.
-4. In GitHub repository settings, add a webhook for push events with this payload URL:
+3. In **Relations**, mark **QuestieDB** as a required dependency.
+4. Generate a dedicated CurseForge API token for the repository webhook.
+5. In GitHub repository settings, add a webhook for push events with this payload URL:
 
    ```text
    https://www.curseforge.com/api/projects/{projectID}/package?token={token}
    ```
 
-5. Keep the webhook defaults and verify its initial delivery succeeds.
+6. Keep the webhook defaults and verify its initial delivery succeeds.
 
 The payload URL contains the API token. Never commit it, add it as an Actions secret, paste it into an issue, or include it in logs. Revoke and replace the token if the URL is exposed.
 
@@ -210,11 +184,11 @@ The native packager reads `.pkgmeta` and replaces `@project-version@` with the p
 
 The project long description is maintained in `CURSEFORGE_DESCRIPTION.md`. Paste the section below its separator into the CurseForge project page when it changes.
 
-License on CurseForge: **GPL-3.0-or-later**. Credit QuestieDB for the quest data and Questie for policy corrections. See [ATTRIBUTION.md](../ATTRIBUTION.md).
+License on CurseForge: **GPL-3.0-or-later**. Credit QuestieDB for the quest data and Questie for the checked-in holiday and instance-tag policy data. See [ATTRIBUTION.md](../ATTRIBUTION.md).
 
 ## Pin textures
 
-Normal map pins call `SetAtlas("QuestNormal", false)` at a fixed 24px size. Special pins use the same atlas with desaturation and a vertex tint: red-orange for dungeon/raid, `RAID_CLASS_COLORS` / `C_ClassColor` for class-only stacks, copper `(1.00, 0.65, 0.20)` for profession-only stacks, and blue for repeatable-only stacks. Pins whose quests are all library book pickups use `Media/QuestBook.tga` with a subtle black drop shadow when the **Show book icon for book quest pins** option is on; a stack mixed with a normal quest keeps the normal marker. Rogue class pins also draw a near-black tinted `QuestNormal` on the ARTWORK fill layer, offset 1px down-right, so class yellow does not look like a normal start. Priority is instance, class, profession, book, repeatable, then normal; mixed stacks stay yellow, and a repeatable quest in a multi-quest stack adds `(Repeatable)` to its tooltip line. Instance classification asks `C_QuestLog.GetQuestTagInfo`, falls back to the generated Questie tag corrections, then to the static `isInstanceQuest` flag. Bundled yellow, blue, and red-orange TGAs remain as fallbacks, followed by `QuestDaily` for repeatable pins. Do not bind `Interface\GossipFrame\AvailableQuestIcon` on the map: on Forever that path can succeed with no pixels and hide working art.
+Normal map pins call `SetAtlas("QuestNormal", false)` at a fixed 24px size. Special pins use the same atlas with desaturation and a vertex tint: red-orange for dungeon/raid, `RAID_CLASS_COLORS` / `C_ClassColor` for class-only stacks, copper `(1.00, 0.65, 0.20)` for profession-only stacks, and blue for repeatable-only stacks. Pins whose quests are all library book pickups use `Media/QuestBook.tga` with a subtle black drop shadow when the **Show book icon for book quest pins** option is on; a stack mixed with a normal quest keeps the normal marker. Rogue class pins also draw a near-black tinted `QuestNormal` on the ARTWORK fill layer, offset 1px down-right, so class yellow does not look like a normal start. Priority is instance, class, profession, book, repeatable, then normal; mixed stacks stay yellow, and a repeatable quest in a multi-quest stack adds `(Repeatable)` to its tooltip line. Instance classification asks `C_QuestLog.GetQuestTagInfo`, falls back to the checked-in tag corrections, then to the static `isInstanceQuest` flag. Bundled yellow, blue, and red-orange TGAs remain as fallbacks, followed by `QuestDaily` for repeatable pins. Do not bind `Interface\GossipFrame\AvailableQuestIcon` on the map: on Forever that path can succeed with no pixels and hide working art.
 
 Addon map pins are ordinary buttons parented to the map canvas and never enter Blizzard's MapCanvas pin pools. Calling `WorldMapFrame:AcquirePin` from addon code adds our template to the canvas `pinPools` table, which is shared Blizzard state that addon code should not write. Keep pin creation on our frames and add a regression case that fails if `AcquirePin` is called.
 
@@ -231,8 +205,8 @@ The addon keeps each pin's center for its own hover lookup and uses a private to
 ## Support split
 
 - Pin / eligibility / auto-quest / NPC tooltip bugs belong in this repo’s issues
-- Wrong coordinates or missing Forever quests in the converted DB belong in [QuestieDB](https://github.com/Questie/QuestieDB) Forever data, unless our converter dropped a spawn QuestieDB has
-- Wrong holiday membership, event dates, AQ war effort membership, or instance tags belong in [Questie](https://github.com/Questie/Questie) corrections, unless our parser dropped an entry
+- Wrong coordinates or missing Forever quests belong in [QuestieDB](https://github.com/Questie/QuestieDB) Forever data
+- Wrong holiday membership, event windows, instance tags, or custom exclusions belong in this repo’s issues and checked-in `Database/` data
 
 ## Waypoint providers
 
