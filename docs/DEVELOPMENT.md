@@ -123,7 +123,7 @@ Contributor requirements and the supported locale list are in [CONTRIBUTING.md](
 
 ## Local builds
 
-After editing `CHANGELOG.md` for a player-facing release, run `go run ./cmd/fqp generate-news` and include `WhatsNew.lua` in the change. The generator selects the latest release with player-facing entries and omits QuestieDB artifact and quest-count entries. Database-only releases therefore do not produce a new chat announcement. The Go tests check that the generated file is current.
+After editing `CHANGELOG.md` for a player-facing release, run `go run ./cmd/fqp generate-news` and include `WhatsNew.lua` in the change. The generator selects the latest release with player-facing entries. The Go tests check that the generated file is current.
 
 Build a clean, directly installable addon folder with:
 
@@ -184,7 +184,7 @@ The native packager reads `.pkgmeta` and replaces `@project-version@` with the p
 
 The project long description is maintained in `CURSEFORGE_DESCRIPTION.md`. Paste the section below its separator into the CurseForge project page when it changes.
 
-License on CurseForge: **GPL-3.0-or-later**. Credit QuestieDB for the quest data. Checked-in holiday and instance-tag policy lives in this repository. See [ATTRIBUTION.md](../ATTRIBUTION.md).
+License on CurseForge: **GPL-3.0-or-later**. Credit QuestieDB for the quest data and Questie for the checked-in holiday and instance-tag policy data. See [ATTRIBUTION.md](../ATTRIBUTION.md).
 
 ## Pin textures
 
