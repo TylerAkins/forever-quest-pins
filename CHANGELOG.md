@@ -2,6 +2,13 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.3.2 - 2026-12-01
+
+- Keep the beta quest tracker's quests and professions in one panel without moving Blizzard's quest or professions modules. Blizzard's tracker layout stays secure, so the map no longer reads tracker fields written by this addon.
+- Hide Blizzard's tracker modules and header behind the custom tracker, and restore their visibility, input, and events when the beta is disabled.
+- Update the custom professions section immediately when recipes are tracked or untracked, without a `/reload`.
+- Do not create the standalone tracker when the beta is off.
+
 ## 1.3.1 - 2026-12-01
 
 - Add `/fqp taint capture on` for blocked map actions. It records the map and tracker fields Blizzard reads before its protected pin calls without installing hooks. `/fqp taint capture hooks` adds writer stacks at the cost of extra taint until reload.

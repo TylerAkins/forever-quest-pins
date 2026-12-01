@@ -1,5 +1,5 @@
-## 1.3.1 - 2026-12-01
+## 1.3.2 - 2026-12-01
 
-- Add `/fqp taint capture on` for blocked map actions. It records the map and tracker fields Blizzard reads before its protected pin calls without installing hooks.
-- Map navigation writes now use secure calls and verify the resulting state.
-- Document the Blizzard map and quest-log calls addons must not make.
+- Keep the beta quest tracker's quests and professions in one panel without moving Blizzard's tracker modules. The tracker layout stays secure.
+- Tracked profession recipes now update immediately when you track or untrack them.
+- Turning the beta off leaves Blizzard's tracker untouched and restores its visibility and input.
