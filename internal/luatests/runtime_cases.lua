@@ -1,5 +1,11 @@
 local cases = {}
 
+-- Runtime cases that load Waypoints or Tracker exercise the secure write path.
+-- Individual cases override this when they test a missing or refused path.
+securecallfunction = function(handler, ...)
+    return handler(...)
+end
+
 local function QuestieDataFixture(options)
     options = options or {}
     ns = {
@@ -2552,6 +2558,7 @@ cases["waypoints_runtime.test_start_coordinates_and_native_accept_handoff"] = fu
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             assert(ns.TrackQuest(1))
@@ -2591,6 +2598,7 @@ cases["waypoints_runtime.tracking_waits_out_of_combat"] = function()
         GetSuperTrackedQuestID = function() return trackedQuest end,
     }
     C_QuestLog = { GetNextWaypoint = function() end }
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
     assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
     print = function() end
 
@@ -2648,6 +2656,7 @@ cases["waypoints_runtime.test_manual_pin_and_quest_changes_are_respected"] = fun
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             ns.TrackQuest(1)
@@ -2699,6 +2708,7 @@ cases["waypoints_runtime.test_other_quest_tracking_cancels_accept_handoff"] = fu
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             ns.TrackQuest(1)
@@ -2744,6 +2754,7 @@ cases["waypoints_runtime.test_tomtom_updates_objective_turnin_and_removes_only_o
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             provider="tomtom"
@@ -2800,6 +2811,7 @@ cases["waypoints_runtime.test_missing_objective_does_not_reuse_start_and_recover
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             provider="tomtom"; ns.TrackQuest(1); onQuest=true
@@ -2846,6 +2858,7 @@ cases["waypoints_runtime.test_missing_provider_unsupported_map_and_invalid_locat
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             provider="tomtom"; TomTom=nil
@@ -2895,6 +2908,7 @@ cases["waypoints_runtime.test_provider_setting_persists_and_validates"] = functi
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Config.lua"))("ForeverQuestPins", ns)
 
@@ -2944,6 +2958,7 @@ cases["waypoints_runtime.test_provider_recovers_from_cvar_mirror"] = function()
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             mirror="revision=42;waypointProvider=tomtom;enabled=1"
@@ -2994,6 +3009,7 @@ cases["waypoints_runtime.test_navigation_checkbox_uses_shared_cvar_without_overr
                 RemoveWaypoint=function(self,uid) removed=removed+1; removedUID=uid end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             navigation="0"
@@ -5147,6 +5163,7 @@ cases["waypoints_runtime.test_can_track_quest_reports_failures_without_side_effe
                 ClearUserWaypoint=function() waypoint=nil end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             local ok, message = ns.CanTrackQuest(1)
@@ -5198,6 +5215,7 @@ cases["waypoints_runtime.test_track_quest_quiet_failure_preserves_existing_waypo
                 IsSuperTrackingUserWaypoint=function() return userTracked end,
             }
 
+assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
 assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
 
             assert(ns.TrackQuest(1))
@@ -6673,6 +6691,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     C_Timer = {}
     hooksecurefunc = function() end
 
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
     assert(loadfile("Tracker.lua"))("ForeverQuestPins", ns)
     assert(ns.TryRegisterQuestTracker())
     assert(transitionRegistered, "gamepad subscribers must register interface transitions first")
@@ -6957,7 +6976,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     local selected
     C_SuperTrack = {
         SetSuperTrackedQuestID = function(id) selected = id; return true end,
-        GetSuperTrackedQuestID = function() return 0 end,
+        GetSuperTrackedQuestID = function() return selected end,
     }
     C_QuestLog.GetDistanceSqToQuest = function(id) return id == 101 and 10 or 100, true end
     QuestObjectiveTrackerMixin.BuildQuestWatchInfos = function()
@@ -8144,6 +8163,242 @@ cases["questiedata_runtime.rejects_incompatible_contract"] = function()
     assert(ns.QuestieDBError == "contract mismatch")
     assert(next(ns.Quests) == nil)
     assert(next(ns.ByMap) == nil)
+end
+
+cases["secure_calls.uses_secure_path_and_reports_refusal"] = function()
+    local ns = {}
+    local calls = 0
+    CreateSecureDelegate = function(handler)
+        return function(...)
+            calls = calls + 1
+            return handler(...)
+        end
+    end
+    securecallfunction = nil
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    local value
+    assert(ns.SecureCall(function(argument) value = argument; return "ok" end, 42) == "ok")
+    assert(value == 42 and calls == 1)
+    assert(ns.TrySecureCall(function() error("refused") end) == false)
+    assert(calls == 2)
+    assert(ns.TrySecureCall(nil) == false)
+end
+
+cases["secure_calls.falls_back_to_securecallfunction"] = function()
+    local ns = {}
+    local calls = 0
+    CreateSecureDelegate = nil
+    securecallfunction = function(handler, ...)
+        calls = calls + 1
+        return handler(...)
+    end
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    local value
+    ns.SecureCall(function(argument) value = argument end, 7)
+    assert(value == 7 and calls == 1)
+end
+
+cases["secure_calls.refuses_without_a_secure_path"] = function()
+    local ns = {}
+    local called = false
+    CreateSecureDelegate = nil
+    securecallfunction = nil
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    assert(ns.TrySecureCall(function() called = true end) == false)
+    assert(called == false, "a missing secure path must not run the write in addon execution")
+end
+
+cases["taint_watch.captures_the_writer_stack_and_timeline"] = function()
+    local ns = {}
+    local lines = {}
+    print = function(line) lines[#lines + 1] = line end
+    GetTime = function() return 100 end
+    InCombatLockdown = function() return false end
+    debugstack = function() return "writer stack" end
+    issecurevariable = function(tbl, key)
+        if tbl.writeTarget and key == "mapID" then
+            return false, "ForeverQuestPins"
+        end
+        return true
+    end
+    C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+    hooksecurefunc = function() end
+    assert(loadfile("TaintWatch.lua"))("ForeverQuestPins", ns)
+    assert(ns.TaintWatch:Enable())
+    ns.TaintWatch:Note("SetSuperTrackedQuestID", 7)
+    ns.TaintWatch:CheckWrite("WorldMapFrame.mapID", { writeTarget = true }, "mapID")
+    local report = ns.TaintWatch:GetReport()
+    assert(report:find("WorldMapFrame.mapID <- ForeverQuestPins", 1, true), report)
+    assert(report:find("writer stack", 1, true), report)
+    assert(report:find("SetSuperTrackedQuestID 7", 1, true), report)
+    local captured = table.concat(lines, "\n")
+    assert(captured:find("taint capture: WorldMapFrame.mapID", 1, true), captured)
+end
+
+cases["taint_watch.polled_capture_has_no_writer_stack"] = function()
+    local ns = {}
+    print = function() end
+    GetTime = function() return 100 end
+    InCombatLockdown = function() return false end
+    debugstack = function() return "poller stack" end
+    issecurevariable = function(tbl, key)
+        if tbl.writeTarget and key == "mapID" then
+            return false, "ForeverQuestPins"
+        end
+        return true
+    end
+    C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+    hooksecurefunc = function() end
+    assert(loadfile("TaintWatch.lua"))("ForeverQuestPins", ns)
+    assert(ns.TaintWatch:Enable())
+    ns.TaintWatch:CheckPolled("WorldMapFrame.mapID", { writeTarget = true }, "mapID")
+    local report = ns.TaintWatch:GetReport()
+    assert(report:find("WorldMapFrame.mapID <- ForeverQuestPins", 1, true), report)
+    assert(not report:find("Stack:", 1, true), "a polled capture must not show the ticker stack")
+    assert(not report:find("poller stack", 1, true), report)
+end
+
+cases["taint_watch.plain_capture_does_not_install_hooks"] = function()
+    local ns = {}
+    local hooks = 0
+    print = function() end
+    GetTime = function() return 100 end
+    InCombatLockdown = function() return false end
+    issecurevariable = function() return true end
+    C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+    hooksecurefunc = function() hooks = hooks + 1 end
+    ShowUIPanel = function() end
+    assert(loadfile("TaintWatch.lua"))("ForeverQuestPins", ns)
+    assert(ns.TaintWatch:Enable(false))
+    assert(hooks == 0, "plain capture must not install post-hooks")
+    assert(ns.TaintWatch:Enable(true))
+    assert(hooks > 0, "hook mode installs the write hooks")
+    assert(ns.TaintWatch:GetReport():find("write hooks: on", 1, true))
+end
+
+cases["config_runtime.taint_scan_includes_watched_map_fields"] = function()
+    local ns = {}
+    assert(loadfile("Localization.lua"))("ForeverQuestPins", ns)
+    assert(loadfile("TaintWatch.lua"))("ForeverQuestPins", ns)
+    assert(loadfile("Config.lua"))("ForeverQuestPins", ns)
+    local lines = {}
+    print = function(line) lines[#lines + 1] = line end
+    WorldMapFrame = {
+        mapID = 1427,
+        pinPools = { QuestPinTemplate = {} },
+        ScrollContainer = { currentScale = 1 },
+    }
+    QuestMapFrame = { DetailsFrame = { questID = 0 } }
+    issecurevariable = function(tbl, key)
+        if tbl == WorldMapFrame.ScrollContainer and key == "currentScale" then
+            return false, "ForeverQuestPins"
+        end
+        if tbl == WorldMapFrame.pinPools and key == "QuestPinTemplate" then
+            return false, "ForeverQuestPins"
+        end
+        return true
+    end
+    ns.db = {}
+    ns.RunTaintScan()
+    local text = table.concat(lines, "\n")
+    assert(text:find("ScrollContainer.currentScale <- ForeverQuestPins", 1, true), text)
+    assert(text:find("pinPools.QuestPinTemplate <- ForeverQuestPins", 1, true), text)
+end
+
+cases["waypoints_runtime.writes_use_secure_calls"] = function()
+    local ns = {}
+    local provider = "blizzard"
+    local secureCalls = 0
+    local waypoint, tracked, userTracked
+    CreateSecureDelegate = nil
+    securecallfunction = function(handler, ...)
+        secureCalls = secureCalls + 1
+        return handler(...)
+    end
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    ns.Quests = { [1] = { mapID = 1412, x = 54.4, y = 60.4 } }
+    ns.GetOption = function() return provider end
+    ns.GetQuestTitle = function() return "A Quest" end
+    ns.IsOnQuest = function() return false end
+    ns.AddOnActionsRestricted = function() return false end
+    UiMapPoint = { CreateFromCoordinates = function(map, x, y)
+        return { uiMapID = map, position = { x = x, y = y } }
+    end }
+    C_Map = {
+        CanSetUserWaypointOnMap = function() return true end,
+        SetUserWaypoint = function(point) waypoint = point end,
+        GetUserWaypoint = function() return waypoint end,
+        ClearUserWaypoint = function() waypoint = nil end,
+    }
+    C_SuperTrack = {
+        SetSuperTrackedUserWaypoint = function(value) userTracked = value end,
+        IsSuperTrackingUserWaypoint = function() return userTracked end,
+        SetSuperTrackedQuestID = function(id) tracked = id; userTracked = false end,
+        GetSuperTrackedQuestID = function() return tracked end,
+    }
+    C_QuestLog = { GetNextWaypoint = function() end }
+    print = function() end
+    assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
+
+    assert(ns.TrackQuest(1))
+    assert(waypoint and secureCalls == 1, "the user waypoint write must use securecallfunction")
+    ns.ClearWaypoint()
+    assert(secureCalls == 2, "clearing the user waypoint must use securecallfunction")
+
+    ns.IsOnQuest = function() return true end
+    assert(ns.TrackQuest(1))
+    assert(tracked == 1 and secureCalls == 3, "native super tracking must use securecallfunction")
+end
+
+cases["waypoints_runtime.refused_secure_write_makes_no_change"] = function()
+    local ns = {}
+    local waypoint
+    CreateSecureDelegate = nil
+    securecallfunction = function() return nil end
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    ns.Quests = { [1] = { mapID = 1412, x = 54.4, y = 60.4 } }
+    ns.GetOption = function() return "blizzard" end
+    ns.IsOnQuest = function() return false end
+    ns.AddOnActionsRestricted = function() return false end
+    UiMapPoint = { CreateFromCoordinates = function(map, x, y)
+        return { uiMapID = map, position = { x = x, y = y } }
+    end }
+    C_Map = {
+        CanSetUserWaypointOnMap = function() return true end,
+        SetUserWaypoint = function(point) waypoint = point end,
+        GetUserWaypoint = function() return waypoint end,
+        ClearUserWaypoint = function() waypoint = nil end,
+    }
+    C_SuperTrack = {}
+    C_QuestLog = { GetNextWaypoint = function() end }
+    print = function() end
+    assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
+
+    local ok, message = ns.TrackQuest(1)
+    assert(ok == false and message:find("unavailable", 1, true), tostring(message))
+    assert(waypoint == nil, "a refused secure write must not set a waypoint")
+end
+
+cases["waypoints_runtime.refused_native_write_leaves_no_selection"] = function()
+    local ns = {}
+    local tracked = 0
+    CreateSecureDelegate = nil
+    securecallfunction = function() return nil end
+    assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+    ns.Quests = { [1] = { mapID = 1412, x = 54.4, y = 60.4 } }
+    ns.GetOption = function() return "blizzard" end
+    ns.IsOnQuest = function() return true end
+    ns.AddOnActionsRestricted = function() return false end
+    C_SuperTrack = {
+        SetSuperTrackedQuestID = function(id) tracked = id end,
+        GetSuperTrackedQuestID = function() return tracked end,
+    }
+    print = function() end
+    assert(loadfile("Waypoints.lua"))("ForeverQuestPins", ns)
+
+    local ok, message = ns.TrackQuest(1)
+    assert(ok == false and message:find("unavailable", 1, true), tostring(message))
+    assert(tracked == 0, "a refused native write must not change super tracking")
 end
 
 local name = assert(os.getenv("FQP_LUA_CASE"), "FQP_LUA_CASE is required")

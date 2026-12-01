@@ -4,6 +4,12 @@ local L = ns.L or setmetatable({}, { __index = function(_, key) return key end }
 ns.MapPins = ns.MapPins or {}
 local MapPins = ns.MapPins
 
+local function TaintNote(label, detail)
+    if ns.TaintWatch then
+        ns.TaintWatch:Note(label, detail)
+    end
+end
+
 -- Keep native atlas size off so pins stay PIN_SIZE. Special pins reuse the
 -- QuestNormal silhouette with desaturation + a vertex tint because Forever's
 -- QuestDaily atlas can resolve to yellow. Book-only pins use the bundled book
@@ -2019,6 +2025,7 @@ function MapPins:GetStatus()
 end
 
 function MapPins:Refresh(reason)
+    TaintNote("MapPins refresh", reason)
     -- Clear refuses to run in combat, so a refresh there would stack a second
     -- pin set. Defer the whole refresh until PLAYER_REGEN_ENABLED.
     if InCombatLockdown and InCombatLockdown() then
@@ -2311,6 +2318,7 @@ local function OnDisplayStateChanged()
 end
 
 local function OnMapOpen()
+    TaintNote("MapPins open")
     mapOpen = true
     pendingMapOpen = false
     pendingMapClose = false
@@ -2329,6 +2337,7 @@ local function OnMapOpen()
 end
 
 local function OnMapClose()
+    TaintNote("MapPins close")
     mapOpen = false
     pendingMapOpen = false
     pendingMapClose = false

@@ -26,6 +26,7 @@ Database\VanillaQuests.lua
 Database\BookQuests.lua
 Database\ZoneLevels.lua
 Database\BreadcrumbTargets.lua
+TaintWatch.lua
 Config.lua
 Sparkle.lua
 WhatsNew.lua
@@ -33,6 +34,7 @@ Setup.lua
 HiddenQuests.lua
 WarEffort.lua
 Events.lua
+SecureCalls.lua
 Eligibility.lua
 NPCTooltips.lua
 Nameplates.lua

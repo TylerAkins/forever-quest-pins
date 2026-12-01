@@ -50,6 +50,8 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		"ChatQuestLinks.lua",
 		"Events.lua",
 		"Localization.lua",
+		"TaintWatch.lua",
+		"SecureCalls.lua",
 	} {
 		if !strings.Contains(toc, required) {
 			t.Errorf("TOC missing %q", required)
@@ -518,6 +520,47 @@ func TestMapFiltersUseBlizzardsTrackingMenu(t *testing.T) {
 	}
 }
 
+func TestAddonAvoidsBlizzardMapNavigationCalls(t *testing.T) {
+	base := root(t)
+	toc := read(t, base, "ForeverQuestPins.toc")
+	forbidden := []string{
+		"WorldMapFrame:SetMapID",
+		"WorldMapFrame:Show(",
+		"WorldMapFrame:Hide(",
+		"QuestMapFrame_OpenToQuestDetails",
+		"ObjectiveTrackerFrame:Update(",
+		"HideUIPanel(QuestFrame",
+		"HideUIPanel(QuestLogFrame",
+	}
+	for _, line := range strings.Split(toc, "\n") {
+		entry := strings.TrimSpace(line)
+		if entry == "" || strings.HasPrefix(entry, "#") || !strings.HasSuffix(entry, ".lua") {
+			continue
+		}
+		path := filepath.FromSlash(strings.ReplaceAll(entry, `\`, "/"))
+		source := read(t, base, path)
+		for _, call := range forbidden {
+			if strings.Contains(source, call) {
+				t.Errorf("%s calls %s from addon code; use the client entry point instead", entry, call)
+			}
+		}
+	}
+	waypoints := read(t, base, "Waypoints.lua")
+	for _, contract := range []string{
+		"ns.TrySecureCall",
+		"SetSuperTrackedQuest",
+		`TaintNote("SetUserWaypoint"`,
+	} {
+		if !strings.Contains(waypoints, contract) {
+			t.Errorf("Waypoints.lua missing secure write contract %q", contract)
+		}
+	}
+	tracker := read(t, base, "Tracker.lua")
+	if !strings.Contains(tracker, "ns.TrySecureCall") {
+		t.Error("Tracker.lua super-track selection must use the secure write path")
+	}
+}
+
 func TestAddonSourceKeepsImportantRuntimeContracts(t *testing.T) {
 	base := root(t)
 	eligibility := read(t, base, "Eligibility.lua")
@@ -634,6 +677,11 @@ func TestAddonSourceKeepsImportantRuntimeContracts(t *testing.T) {
 			t.Errorf("Config.lua missing %q", contract)
 		}
 	}
+	for _, contract := range []string{"GetWatchedValues", "taint capture on", "_taintCapture"} {
+		if !strings.Contains(config, contract) {
+			t.Errorf("Config.lua missing taint capture contract %q", contract)
+		}
+	}
 	questFinder := read(t, base, "QuestFinder.lua")
 	for _, contract := range []string{
 		"local showAll = { false, false, false }",
@@ -682,6 +730,9 @@ func TestAddonSourceKeepsImportantRuntimeContracts(t *testing.T) {
 	core := read(t, base, "Core.lua")
 	if !strings.Contains(core, `"SKILL_LINES_CHANGED"`) || !strings.Contains(core, "NPCTooltips:Initialize") || !strings.Contains(core, "InvalidateInstanceQuestCache") {
 		t.Fatal("Core.lua is missing a required refresh, tooltip, or instance-cache hook")
+	}
+	if !strings.Contains(core, "ADDON_ACTION_FORBIDDEN") || !strings.Contains(core, "TAINT_BREADCRUMBS") {
+		t.Fatal("Core.lua does not capture both blocked and forbidden taint events")
 	}
 	if !strings.Contains(core, "ns.Breadcrumbs.OnQuestAccepted") || !strings.Contains(core, "ns.Breadcrumbs.OnQuestEnded") {
 		t.Fatal("Core.lua does not route quest lifecycle events to breadcrumb warnings")

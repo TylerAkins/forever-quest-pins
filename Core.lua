@@ -89,7 +89,20 @@ local WATCHED_EVENTS = {
     "ZONE_CHANGED_NEW_AREA",
     "NAME_PLATE_UNIT_ADDED",
     "NAME_PLATE_UNIT_REMOVED",
+    "SUPER_TRACKING_CHANGED",
     "ADDON_ACTION_BLOCKED",
+    "ADDON_ACTION_FORBIDDEN",
+}
+
+local TAINT_BREADCRUMBS = {
+    PLAYER_REGEN_DISABLED = true,
+    PLAYER_REGEN_ENABLED = true,
+    PLAYER_ENTERING_WORLD = true,
+    SUPER_TRACKING_CHANGED = true,
+    QUEST_ACCEPTED = true,
+    QUEST_TURNED_IN = true,
+    QUEST_LOG_UPDATE = true,
+    ZONE_CHANGED_NEW_AREA = true,
 }
 
 function ns.RequestRefresh(reason)
@@ -163,8 +176,12 @@ local function QuestIDFromEvent(event, ...)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
-    if event == "ADDON_ACTION_BLOCKED" then
-        local blockedAddon = ...
+    if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        local blockedAddon, blockedFunc = ...
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("[event] " .. event,
+                type(blockedFunc) == "string" and blockedFunc or blockedAddon)
+        end
         if blockedAddon == ADDON_NAME and ns.RunTaintScan and not taintScanned then
             -- The block names us but every frame in its stack is Blizzard code.
             -- Capture what those frames hold before the session moves on; the
@@ -180,6 +197,11 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             end
         end
         return
+    end
+    if ns.TaintWatch and TAINT_BREADCRUMBS[event] then
+        local detail = ...
+        ns.TaintWatch:Note("[event] " .. event,
+            type(detail) == "number" and detail or nil)
     end
     if event == "ADDON_LOADED" then
         local loaded = ...

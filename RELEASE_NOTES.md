@@ -1,4 +1,5 @@
-## 1.3.0 - 2026-11-29
+## 1.3.1 - 2026-12-01
 
-- QuestieDB is now required. The addon builds its quest pins from your installed QuestieDB Forever data, so QuestieDB updates apply after `/reload` without waiting for an addon release.
-- Custom exclusions, collectible book quests, zone levels, breadcrumb targets, dungeon chains, holiday windows, and instance tags are still checked in, so existing behavior is preserved.
+- Add `/fqp taint capture on` for blocked map actions. It records the map and tracker fields Blizzard reads before its protected pin calls without installing hooks.
+- Map navigation writes now use secure calls and verify the resulting state.
+- Document the Blizzard map and quest-log calls addons must not make.

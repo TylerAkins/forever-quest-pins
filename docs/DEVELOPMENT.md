@@ -11,6 +11,8 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `ForeverQuestPins.toc` | Load order, Interface 16001, packager metadata |
 | `Bindings.xml` | Key binding for using the tracked quest's special item |
 | `Config.lua` | Saved variables, slash commands, settings panel |
+| `TaintWatch.lua` | Opt-in taint action capture, field watch, and timeline used by `/fqp taint` |
+| `SecureCalls.lua` | Secure delegate and secure call wrapper for Blizzard state writes |
 | `Sparkle.lua` | Native quest item sparkle CVar, login and graphics-change reapply, combat deferral |
 | `HiddenQuests.lua` | Per-character Shift-click hidden quest pins, stored in the account DB under `hiddenQuests["Name-Surname"]`; pre-1.1.0 realm-keyed buckets are adopted on first access |
 | `Eligibility.lua` | Completion, log, source quests, NPC-offered quests |
@@ -194,9 +196,28 @@ Addon map pins are ordinary buttons parented to the map canvas and never enter B
 
 Never post-hook `WorldMapFrame`. A `hooksecurefunc` post-hook runs inside Blizzard's map execution, so the rest of that execution inherits the addon's taint. In 1.1.1 the `Show`, `Hide`, `OnMapChanged`, `OnCanvasScaleChanged`, and `SynchronizeDisplayState` hooks made `SetDisplayState` write the quest log list and scroll container fields after `ShowUIPanel` as ForeverQuestPins. The next map opened in combat read those fields while placing its pins, and the client refused `SetPassThroughButtons` and `SetPropagateMouseClicks` with this addon named. Open, close, map changes, and canvas scale changes are watched from `mapWatch`'s `OnUpdate`, which runs in the addon's own execution. The watch skips map calls during combat and replays a pending open or close after combat, so opening the map in combat cannot taint Blizzard's pin placement.
 
+## Blizzard map and quest-log calls
+
+Do not call these from addon code. They write Blizzard's map, quest log, or tracker state and leave it tainted for the session, which blocks the protected pin calls later:
+
+- `WorldMapFrame:SetMapID`, `WorldMapFrame:Show`, `WorldMapFrame:Hide`
+- `QuestMapFrame_OpenToQuestDetails`
+- `ObjectiveTrackerFrame:Update`
+- `HideUIPanel(QuestFrame)` or `HideUIPanel(QuestLogFrame)`
+
+Use the client's own entry points instead: `C_Map.OpenWorldMap`, `C_QuestLog.SetSelectedQuest`, `HideUIPanel(WorldMapFrame)` with `UISpecialFrames`, and `ObjectiveTrackerFrame:Show`, `Hide`, or `SetAlpha`. Open the quest log only out of combat.
+
+Super-track and user-waypoint writes go through `ns.SecureCall` or `ns.TrySecureCall` in `SecureCalls.lua`, so the write runs in secure execution when the client provides it. `Waypoints.lua` and `Tracker.lua` use that path and add a TaintWatch note around each write. A refused secure write reports failure and does not fall back to an addon-execution write.
+
+Call `ns.TaintWatch:Note(label, detail)` before every other Blizzard call that can write map, quest-log, tracker, or unit-frame state. The notes become the timeline in the capture report.
+
 The pin filters live in Blizzard's world map tracking menu (`MENU_WORLD_MAP_TRACKING`). Register the menu callback from `ns.TryRegisterWorldMapDropdown` after `Blizzard_WorldMap` loads; the map rebuilds that menu from `OnShow`. The addon no longer draws a second filter button or list over the map. If a future client reports a blocked map action, compare the map-open stack with this callback before changing the menu registration.
 
-`/fqp taint` scans the map, quest log, and tracker frames with `issecurevariable` and names the addon that last wrote each tainted field; run it before `/reload` after a block, and check that no map field is tainted.
+`/fqp taint` scans the map, quest log, tracker, and target frames with `issecurevariable` and names the addon that last wrote each tainted field. Run it before `/reload` after a block and check that no map field is tainted. The scan also reports the fields Blizzard writes just before its protected calls: map scroll state, pin pools, quest blob pin state, quest details, tracker layout, and managed frame containers.
+
+Capture is opt-in. `/fqp taint capture on` records the action timeline and polls the watched fields without installing hooks, so it cannot add map or unit taint. Run it, reproduce the block, then run `/fqp taint`. The report lists the tainted fields, the addon that wrote them, the actions before each capture, and the session timeline. Capture stays on until `/reload` or `/fqp taint capture off`. The same scan runs on `ADDON_ACTION_FORBIDDEN`, so enable capture before reproducing the raid-marker failure.
+
+`/fqp taint capture hooks` also installs post-hooks to capture the writer stack. Those hooks run inside Blizzard's execution, so the rest of that execution inherits the addon's taint. The map, quest log, and unit-frame fields can then be reported as tainted by this addon when the hook is the actual writer. Use hook mode only for fields that cannot be checked any other way, and do not use a hook-mode scan to diagnose the map or marker errors. Hook callbacks stay installed until `/reload`, even after `/fqp taint capture off`.
 
 The skipped-breadcrumb dialog no longer abandons the quest from addon code. Selecting a quest with `C_QuestLog.SetSelectedQuest` makes the quest log write `DetailsFrame.questID` and related fields under the addon's taint; the map reads them while placing pins in combat and refuses `SetPassThroughButtons`. The dialog tells the player to abandon from the quest log and sets a waypoint to the skipped breadcrumb through `ns.TrackQuest` when the quest disappears. The dialog's **Set Waypoint** action remains. A waypoint failure reports the reason but does not block the dialog.
 
@@ -214,7 +235,8 @@ Blizzard Map Pins is the default. Start clicks use zone coordinates, normalized
 from the database's 0–100 units, with `UiMapPoint.CreateFromCoordinates`,
 `C_Map.SetUserWaypoint`, and optionally `C_SuperTrack.SetSuperTrackedUserWaypoint`.
 On acceptance, `C_SuperTrack.SetSuperTrackedQuestID` hands objective and turn-in
-navigation to Blizzard. TomTom receives the location returned by
+navigation to Blizzard. Those writes run through `ns.SecureCall` and are recorded
+with TaintWatch. TomTom receives the location returned by
 `C_QuestLog.GetNextWaypoint` and updates on quest-log / POI refreshes.
 Unavailable coordinates remove the old TomTom target until new data arrives.
 

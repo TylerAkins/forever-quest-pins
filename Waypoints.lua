@@ -12,6 +12,26 @@ local function Report(message)
     print("|cff33ff99Forever Quest Pins:|r " .. message)
 end
 
+local function TaintNote(label, detail)
+    if ns.TaintWatch then
+        ns.TaintWatch:Note(label, detail)
+    end
+end
+
+local function SetSuperTrackedQuest(questID)
+    TaintNote("SetSuperTrackedQuestID", questID)
+    if not ns.TrySecureCall(function(id)
+        C_SuperTrack.SetSuperTrackedQuestID(id)
+    end, questID) then
+        return false
+    end
+    if type(C_SuperTrack.GetSuperTrackedQuestID) == "function" then
+        local current = C_SuperTrack.GetSuperTrackedQuestID()
+        return (current or 0) == questID
+    end
+    return true
+end
+
 local function ActionsRestricted()
     return ns.AddOnActionsRestricted and ns.AddOnActionsRestricted() or false
 end
@@ -41,14 +61,17 @@ function ns.ClearWaypoint()
     end
     if nativeQuestID and C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID
         and C_SuperTrack.GetSuperTrackedQuestID() == nativeQuestID then
-        C_SuperTrack.SetSuperTrackedQuestID(0)
+        SetSuperTrackedQuest(0)
     end
     nativeQuestID = nil
     if tomtomUID and tomtomOwner then
         tomtomOwner:RemoveWaypoint(tomtomUID)
     end
     if OwnsBlizzardPin() and C_Map.ClearUserWaypoint then
-        C_Map.ClearUserWaypoint()
+        TaintNote("ClearUserWaypoint")
+        ns.TrySecureCall(function()
+            C_Map.ClearUserWaypoint()
+        end)
     end
     selectedQuestID, startPoint, tomtomUID, tomtomOwner, destination = nil, nil, nil, nil, nil
 end
@@ -153,7 +176,9 @@ function ns.TrackQuest(questID, data, quiet)
     end
     ns.ClearWaypoint()
     if target.native then
-        C_SuperTrack.SetSuperTrackedQuestID(questID)
+        if not SetSuperTrackedQuest(questID) then
+            return false, L["Blizzard quest tracking is unavailable on this client."]
+        end
         nativeQuestID = questID
         selectedQuestID = questID
         return true
@@ -166,9 +191,16 @@ function ns.TrackQuest(questID, data, quiet)
         end
     else
         startPoint = UiMapPoint.CreateFromCoordinates(target.mapID, target.x, target.y)
-        C_Map.SetUserWaypoint(startPoint)
-        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
-            C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+        TaintNote("SetUserWaypoint", target.mapID)
+        local ok = ns.TrySecureCall(function(point)
+            C_Map.SetUserWaypoint(point)
+            if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+                C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+            end
+        end, startPoint)
+        if not ok or not OwnsBlizzardPin() then
+            startPoint = nil
+            return false, L["Blizzard Map Pins are unavailable on this client. TomTom can be selected in options."]
         end
     end
     selectedQuestID = questID
