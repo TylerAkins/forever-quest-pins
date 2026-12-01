@@ -2,6 +2,12 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.3.1 - 2026-12-01
+
+- Add `/fqp taint capture on` for blocked map actions. It records the map and tracker fields Blizzard reads before its protected pin calls without installing hooks. `/fqp taint capture hooks` adds writer stacks at the cost of extra taint until reload.
+- Route Blizzard super-track and user-waypoint writes through secure calls and verify the resulting navigation state.
+- Add a contract test and development notes for the Blizzard map and quest-log calls addons must not make.
+
 ## 1.3.0 - 2026-11-29
 
 - Make **QuestieDB** a hard dependency and build the addon's quest index from the installed QuestieDB Forever data when the UI loads. QuestieDB updates now apply after `/reload` without an addon release.
