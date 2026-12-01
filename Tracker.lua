@@ -56,30 +56,9 @@ end
 -- their container methods from addon code taints the source container's
 -- layout fields, and the next in-combat map open is refused. Run those calls
 -- through a secure delegate or secure call so the client keeps the layout
--- secure.
+-- secure. SecureCalls.lua owns the client fallback.
 local function SecureCall(handler, ...)
-    if type(handler) ~= "function" then
-        return nil
-    end
-    if type(CreateSecureDelegate) == "function" then
-        local ok, delegate = pcall(CreateSecureDelegate, handler)
-        if ok and type(delegate) == "function" then
-            return delegate(...)
-        end
-        if type(securecallfunction) == "function" then
-            ok, delegate = pcall(securecallfunction, CreateSecureDelegate, handler)
-            if ok and type(delegate) == "function" then
-                return delegate(...)
-            end
-        end
-    end
-    if type(securecallfunction) == "function" then
-        return securecallfunction(handler, ...)
-    end
-    -- The target client exposes both secure call paths. This fallback keeps
-    -- the tracker usable on a client that exposes neither, but the handler then
-    -- runs as ordinary addon code and can taint protected frames.
-    return handler(...)
+    return ns.SecureCall(handler, ...)
 end
 
 local function RemoveModuleSecurely(container, module)
@@ -782,7 +761,18 @@ function ns.SelectNearestQuest()
         and C_SuperTrack.GetSuperTrackedQuestID() == bestID then
         return true
     end
-    return pcall(C_SuperTrack.SetSuperTrackedQuestID, bestID) == true
+    if ns.TaintWatch then
+        ns.TaintWatch:Note("SelectNearestQuest super track", bestID)
+    end
+    if not ns.TrySecureCall(function(id)
+        C_SuperTrack.SetSuperTrackedQuestID(id)
+    end, bestID) then
+        return false
+    end
+    if type(C_SuperTrack.GetSuperTrackedQuestID) == "function" then
+        return C_SuperTrack.GetSuperTrackedQuestID() == bestID
+    end
+    return true
 end
 
 function OnNearestTick()

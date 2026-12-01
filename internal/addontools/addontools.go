@@ -18,7 +18,7 @@ var rootFiles = []string{
 	"Eligibility.lua", "Events.lua", "HiddenQuests.lua", "MinimapButton.lua", "NPCTooltips.lua", "Nameplates.lua",
 	"QuestFinder.lua", "QuestItemKeybind.lua", "QuestLinks.lua", "ChatQuestLinks.lua",
 	"ForeverQuestPins.toc", "LICENSE", "Localization.lua", "MapPins.lua", "README.md",
-	"RELEASE_NOTES.md", "Setup.lua", "Sparkle.lua", "SpokenTracker.lua", "Tracker.lua", "TrackerData.lua", "WarEffort.lua",
+	"RELEASE_NOTES.md", "SecureCalls.lua", "Setup.lua", "Sparkle.lua", "SpokenTracker.lua", "TaintWatch.lua", "Tracker.lua", "TrackerData.lua", "WarEffort.lua",
 	"WhatsNew.lua", "Waypoints.lua",
 }
 

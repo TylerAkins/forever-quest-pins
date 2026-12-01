@@ -902,6 +902,8 @@ function ns.SlashCommand(msg)
         print(L["  /fqp wipe     Reset options (only needed after an older broken build)"])
         print(L["  /fqp apis     Print which Forever map/quest APIs are present"])
         print(L["  /fqp taint    List Blizzard fields tainted by an addon (debug)"])
+        print("  /fqp taint capture on  Record taint actions until reload (debug)")
+        print("  /fqp taint capture hooks  Add write stacks, which can taint until reload (debug)")
         print(L["  /fqp why <id> Show why a quest is pinned or hidden"])
         print(L["  /fqp available List quests that should pin on this map"])
         return
@@ -1092,6 +1094,25 @@ function ns.SlashCommand(msg)
     end
     if msg == "apis" then
         ns.PrintAPIProbe()
+        return
+    end
+    local taintCapture = msg:match("^taint%s+capture%s+(%a+)$")
+    if taintCapture then
+        if not ns.TaintWatch then
+            return
+        end
+        if taintCapture == "on" then
+            if ns.TaintWatch:Enable(false) then
+                Print("Taint capture enabled until reload. Write hooks are off, so recording cannot add map or unit taint.")
+            end
+        elseif taintCapture == "hooks" then
+            if ns.TaintWatch:Enable(true) then
+                Print("Taint capture with write hooks enabled until reload. Hooks can add taint until the next reload.")
+            end
+        else
+            ns.TaintWatch:Disable()
+            Print("Taint capture disabled. Installed write hooks remain until reload.")
+        end
         return
     end
     if msg == "taint" then
@@ -1526,6 +1547,8 @@ local TAINT_SCAN_GLOBALS = {
     "QuestScrollFrame",
     "QuestLogFrame",
     "UIParent",
+    "TargetFrame",
+    "TargetFrameSpellBar",
     "MapCanvasPinMixin",
     "MapCanvasDataProviderMixin",
     "POIButtonHighlightManager",
@@ -1594,6 +1617,20 @@ function ns.RunTaintScan()
         end
         scan(_G[name], name, 3)
     end
+    -- The exact fields Blizzard's map refresh and tracker layout read before
+    -- their protected calls. These are checked even when the generic walk did
+    -- not reach them.
+    if ns.TaintWatch and type(ns.TaintWatch.GetWatchedValues) == "function" then
+        local values = ns.TaintWatch:GetWatchedValues()
+        for i = 1, #values do
+            local value = values[i]
+            local ok, tbl = pcall(value.get)
+            local by = ok and TaintedBy(tbl, value.key) or nil
+            if by then
+                found[#found + 1] = value.label .. " <- " .. by
+            end
+        end
+    end
     -- Blizzard's map pins are pooled by template; the blob and quest pins carry
     -- the values the map refresh reads before its protected calls.
     if WorldMapFrame and WorldMapFrame.pinPools then
@@ -1611,6 +1648,14 @@ function ns.RunTaintScan()
         end
     end
     local inCombat = InCombatLockdown and InCombatLockdown() and true or false
+    local unique, seenFound = {}, {}
+    for i = 1, #found do
+        if not seenFound[found[i]] then
+            seenFound[found[i]] = true
+            unique[#unique + 1] = found[i]
+        end
+    end
+    found = unique
     Print(("Taint scan: %d tainted field(s), map %s, combat %s"):format(
         #found,
         tostring(ns.GetViewedMapID and ns.GetViewedMapID() or "?"),
@@ -1622,8 +1667,19 @@ function ns.RunTaintScan()
     if #found > limit then
         print(("  ... %d more (all saved in ForeverQuestPinsDB._taintScan)"):format(#found - limit))
     end
+    local report = ""
+    if ns.TaintWatch then
+        report = ns.TaintWatch:GetReport()
+        if report ~= "" then
+            print(report)
+        end
+        if not ns.TaintWatch:IsEnabled() then
+            print("  Taint capture is off. Run /fqp taint capture on before reproducing to record the writer's stack and timeline.")
+        end
+    end
     if ns.db then
         ns.db._taintScan = table.concat(found, "\n")
+        ns.db._taintCapture = report
     end
 end
 
