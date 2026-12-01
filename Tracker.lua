@@ -131,9 +131,18 @@ local function SuppressSourceInput(module)
                 DisableRegionMouse(block.ItemButton)
                 DisableRegionMouse(block.poiButton)
                 DisableRegionMouse(block.rightEdgeFrame)
-                DisableChildMouse(block, 2)
             end
         end
+    end
+end
+
+local function ClaimRegionMouse(region)
+    if not region then
+        return
+    end
+    hiddenSourceInput[region] = nil
+    if type(region.EnableMouse) == "function" then
+        region:EnableMouse(true)
     end
 end
 
@@ -1030,8 +1039,35 @@ function ns.PrintTrackerDebug()
         end
         p(("professions tracked recipes normal=%s recraft=%s"):format(Count(false), Count(true)))
     end
-    local watched = C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or "?"
-    local ok, infos = pcall(module.BuildQuestWatchInfos, module)
+    local function FirstBlock(tracker)
+        for _, byTemplate in pairs(tracker.usedBlocks or {}) do
+            for _, block in pairs(byTemplate) do
+                return block
+            end
+        end
+    end
+    local customBlock = FirstBlock(module)
+    if customBlock and customBlock.ItemButton then
+        local button = customBlock.ItemButton
+        p(("item button shown=%s mouse=%s level=%s blockLevel=%s blockMouse=%s suppressed=%s"):format(
+            tostring(button:IsShown()),
+            tostring(button.IsMouseEnabled and button:IsMouseEnabled()),
+            tostring(button.GetFrameLevel and button:GetFrameLevel()),
+            tostring(customBlock.GetFrameLevel and customBlock:GetFrameLevel()),
+            tostring(customBlock.mouseClickEnabled),
+            tostring(hiddenSourceInput[button])))
+    end
+    local sourceBlock = QuestObjectiveTracker and FirstBlock(QuestObjectiveTracker)
+    if sourceBlock and sourceBlock.ItemButton then
+        local button = sourceBlock.ItemButton
+        p(("source item button shown=%s mouse=%s level=%s blockLevel=%s suppressed=%s"):format(
+            tostring(button:IsShown()),
+            tostring(button.IsMouseEnabled and button:IsMouseEnabled()),
+            tostring(button.GetFrameLevel and button:GetFrameLevel()),
+            tostring(sourceBlock.GetFrameLevel and sourceBlock:GetFrameLevel()),
+            tostring(hiddenSourceInput[button])))
+    end
+    local watched = C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or "?"    local ok, infos = pcall(module.BuildQuestWatchInfos, module)
     if not ok or type(infos) ~= "table" then
         p("BuildQuestWatchInfos failed: " .. tostring(infos))
         return
@@ -1416,6 +1452,7 @@ local function BuildTrackerMixin()
         if not block.EnableMouseWheel then
             return
         end
+        ClaimRegionMouse(block)
         if not block.fqpWheel then
             block.fqpWheel = true
             block:EnableMouse(true)
@@ -1443,9 +1480,11 @@ local function BuildTrackerMixin()
         if block.GetFrameLevel then
             local base = block:GetFrameLevel() or 0
             if block.HeaderButton and block.HeaderButton.SetFrameLevel then
+                ClaimRegionMouse(block.HeaderButton)
                 block.HeaderButton:SetFrameLevel(base + 1)
             end
             for _, child in ipairs({ block.ItemButton, block.poiButton, block.zoneCollapseButton }) do
+                ClaimRegionMouse(child)
                 if child and child.SetFrameLevel then
                     child:SetFrameLevel(base + 2)
                 end
@@ -1462,6 +1501,7 @@ local function BuildTrackerMixin()
             end
         end
         for _, child in ipairs({ block.HeaderButton, block.ItemButton, block.poiButton, block.zoneCollapseButton }) do
+            ClaimRegionMouse(child)
             if child and child.EnableMouseWheel and not child.fqpWheel then
                 child.fqpWheel = true
                 child:EnableMouseWheel(true)

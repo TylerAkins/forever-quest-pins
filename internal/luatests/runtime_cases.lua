@@ -6472,6 +6472,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         function frame:ClearAllPoints() self.points = {} end
         function frame:SetParent(parent) self.parent = parent end
         function frame:GetParent() return self.parent end
+        function frame:GetChildren() return self.children or {} end
         function frame:SetHeight(height) self.height = height end
         function frame:GetHeight() return self.height or 0 end
         function frame:SetWidth(width) self.width = width end
@@ -6863,9 +6864,13 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(popupBlock.mouseClickEnabled == true,
         "auto-quest popups keep their row click so the popup opens")
     local reusedBlock = fakeFrame("Frame", nil, ourModule)
+    reusedBlock.ItemButton = fakeFrame("Button", nil, reusedBlock)
+    reusedBlock.ItemButton:EnableMouse(false)
     ourModule:EnableBlockWheel(reusedBlock)
     assert(reusedBlock.mouseClickEnabled == false,
         "a plain block starts without row clicks")
+    assert(reusedBlock.ItemButton.mouseEnabled == true,
+        "the custom block claims a pooled item button for clicks")
     reusedBlock.zoneName = "Darkshore"
     ourModule:EnableBlockWheel(reusedBlock)
     assert(reusedBlock.mouseClickEnabled == true,
