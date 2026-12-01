@@ -201,8 +201,8 @@ func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
 	}
 	tracker := read(t, base, "Tracker.lua")
 	for _, contract := range []string{
-		"SetModuleContainerSecurely",
-		"target:SetModuleContainer",
+		"SetContainerSecurely",
+		"target:SetContainer",
 		"InputUtil.IsGamepadUIEnabled",
 		"InputUtil.RegisterForInterfaceTransitions",
 		"C_XMLUtil.GetTemplateInfo",
@@ -211,11 +211,13 @@ func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
 		"AddFilterEmptyBlock",
 		"RegisterModuleEvents",
 		"UnregisterModuleEvents",
-		"UnregisterEvent(QuestObjectiveTracker.events[i])",
-		"RegisterEvent(QuestObjectiveTracker.events[i])",
-		"CopyFramePosition",
-		"FramePositionKey",
-		"self.sourcePoint",
+		"HideSourceFrame",
+		"RestoreSourceFrames",
+		"UpdateFrameAnchors",
+		"CreateProfessionsClone",
+		"ProfessionsRecipeTrackerMixin",
+		"FQPProfessionsRecipeTracker",
+		"function frame:GetContextMenuParent()",
 	} {
 		if !strings.Contains(tracker, contract) {
 			t.Errorf("Tracker.lua missing %q", contract)
@@ -226,9 +228,12 @@ func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
 		"SetMovable(true)",
 		"SetUserPlaced(true)",
 		"RegisterForDrag",
+		"RemoveModuleSecurely(ObjectiveTrackerFrame",
+		"MoveProfessionsModule",
+		"moduleToContainerMap",
 	} {
 		if strings.Contains(tracker, forbidden) {
-			t.Errorf("Tracker.lua still makes the tracker movable outside Edit Mode with %q", forbidden)
+			t.Errorf("Tracker.lua must not modify Blizzard's tracker modules with %q", forbidden)
 		}
 	}
 	if strings.Contains(tracker, "HookTrackerMenu(QuestObjectiveTracker") {
