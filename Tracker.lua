@@ -1252,6 +1252,19 @@ local function BlizzardQuestDetailsButton(questID)
     return nil
 end
 
+-- Selecting a quest and opening its map writes the quest log layout and scroll
+-- state. The PreClick script runs in addon execution, so those writes would be
+-- tainted and the next in-combat map open would refuse its protected pin calls.
+-- Route both writes through the secure call path instead.
+local function SelectQuestAndOpenMap(questID, mapID)
+    if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+        C_QuestLog.SetSelectedQuest(questID)
+    end
+    if mapID and C_Map and type(C_Map.OpenWorldMap) == "function" then
+        C_Map.OpenWorldMap(mapID)
+    end
+end
+
 local function SecureQuestPreClick(self, button)
     local block = secureQuestBlock
     self.opensQuestLog = false
@@ -1281,17 +1294,13 @@ local function SecureQuestPreClick(self, button)
     if not mapID and C_Map and type(C_Map.GetBestMapForUnit) == "function" then
         mapID = C_Map.GetBestMapForUnit("player")
     end
-    if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
-        if ns.TaintWatch then
-            ns.TaintWatch:Note("C_QuestLog.SetSelectedQuest", questID)
-        end
-        C_QuestLog.SetSelectedQuest(questID)
+    if ns.TaintWatch then
+        ns.TaintWatch:Note("SelectQuestAndOpenMap", questID)
     end
-    if mapID and C_Map and type(C_Map.OpenWorldMap) == "function" then
-        if ns.TaintWatch then
-            ns.TaintWatch:Note("C_Map.OpenWorldMap", mapID)
-        end
-        C_Map.OpenWorldMap(mapID)
+    if ns.SecureCall then
+        ns.SecureCall(SelectQuestAndOpenMap, questID, mapID)
+    else
+        SelectQuestAndOpenMap(questID, mapID)
     end
     local details = BlizzardQuestDetailsButton(questID)
     if details then
