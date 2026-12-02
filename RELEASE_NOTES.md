@@ -1,4 +1,3 @@
-## 1.3.3 - 2026-12-02
+## 1.3.4 - 2026-12-02
 
-- Fix beta tracker quest clicks opening the wrong quest or no quest details.
-- Restore the Copy Wowhead URL entry in the tracker context menu.
+- Clicking a quest in the beta tracker no longer taints the world map, so opening the map in combat keeps its quest pins working.
