@@ -169,6 +169,7 @@ local gamepadRegistered = false
 local eventFrame
 local registerRetries = 0
 local standaloneFrame
+local MoveSecureQuestButtonAway
 
 local function CopyFrameStyle(target, source)
     if not source then
@@ -347,6 +348,7 @@ local function CreateStandaloneContainer()
     function frame:Update()
         self.dirty = false
         if not active then
+            MoveSecureQuestButtonAway()
             self:Hide()
             return
         end
@@ -1203,7 +1205,195 @@ local function SecureQuestClickHandler(handler)
     return nil
 end
 
+-- Quest rows open Blizzard's quest log through a secure button. Calling
+-- Blizzard's click handler from addon code taints the map's quest-log layout,
+-- so the button moves over the hovered title and clicks Blizzard's own title
+-- button instead. Questie uses the same overlay pattern on Forever.
+local secureQuestButton
+local secureQuestBlock
+local SECURE_CHECK_INTERVAL = 0.1
+local secureCheckElapsed = 0
+
+MoveSecureQuestButtonAway = function(leaveBlock)
+    local block = secureQuestBlock
+    secureQuestBlock = nil
+    if leaveBlock and block and block.HeaderButton
+        and not block.HeaderButton:IsMouseOver() then
+        local onLeave = block.HeaderButton:GetScript("OnLeave")
+        if onLeave then
+            onLeave(block.HeaderButton)
+        end
+    end
+    if not secureQuestButton or InCombat() then
+        return
+    end
+    secureQuestButton:ClearAllPoints()
+    secureQuestButton:SetSize(1, 1)
+    secureQuestButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -100, -100)
+end
+
+local function BlizzardQuestDetailsButton(questID)
+    local panelShown = not QuestMapFrame or QuestMapFrame:IsShown()
+    local button = panelShown and QuestLogQuests_GetQuestButton
+        and QuestLogQuests_GetQuestButton(questID)
+    if button then
+        return button
+    end
+    for _, name in ipairs({ "QuestObjectiveTracker", "CampaignQuestObjectiveTracker" }) do
+        local tracker = _G[name]
+        local ok, block = false, nil
+        if tracker and tracker.GetExistingBlock then
+            ok, block = pcall(tracker.GetExistingBlock, tracker, questID)
+        end
+        if ok and block and block.HeaderButton then
+            return block.HeaderButton
+        end
+    end
+    return nil
+end
+
+local function SecureQuestPreClick(self, button)
+    local block = secureQuestBlock
+    self.opensQuestLog = false
+    self:SetAttribute("type", nil)
+    self:SetAttribute("clickbutton", nil)
+    if not block or InCombat() or GamepadUIEnabled()
+        or type(block.id) ~= "number" or button ~= "LeftButton" then
+        return
+    end
+    if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then
+        return
+    end
+    local questID = block.id
+    self.opensQuestLog = true
+    local mapID
+    if C_QuestLog and type(C_QuestLog.GetQuestUiMapID) == "function" then
+        local ok, map = pcall(C_QuestLog.GetQuestUiMapID, questID)
+        if ok then
+            mapID = map
+        end
+    end
+    if not mapID and C_QuestLog and type(C_QuestLog.GetNextWaypoint) == "function" then
+        local ok, map = pcall(C_QuestLog.GetNextWaypoint, questID)
+        if ok then
+            mapID = map
+        end
+    end
+    if not mapID and C_Map and type(C_Map.GetBestMapForUnit) == "function" then
+        mapID = C_Map.GetBestMapForUnit("player")
+    end
+    if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("C_QuestLog.SetSelectedQuest", questID)
+        end
+        C_QuestLog.SetSelectedQuest(questID)
+    end
+    if mapID and C_Map and type(C_Map.OpenWorldMap) == "function" then
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("C_Map.OpenWorldMap", mapID)
+        end
+        C_Map.OpenWorldMap(mapID)
+    end
+    local details = BlizzardQuestDetailsButton(questID)
+    if details then
+        self:SetAttribute("clickbutton", details)
+        self:SetAttribute("type", "click")
+    end
+end
+
+local function SecureQuestPostClick(self, button)
+    if self.opensQuestLog then
+        return
+    end
+    local block = secureQuestBlock
+    if block and block.HeaderButton then
+        local onClick = block.HeaderButton:GetScript("OnClick")
+        if onClick then
+            onClick(block.HeaderButton, button)
+        end
+    end
+end
+
+local function SecureQuestButtonOnUpdate(_, elapsed)
+    local block = secureQuestBlock
+    if not block then
+        return
+    end
+    secureCheckElapsed = secureCheckElapsed + (elapsed or 0)
+    if secureCheckElapsed < SECURE_CHECK_INTERVAL then
+        return
+    end
+    secureCheckElapsed = 0
+    if InCombat() or not block:IsVisible()
+        or not (secureQuestButton:IsMouseOver() or block.HeaderButton:IsMouseOver()) then
+        MoveSecureQuestButtonAway(true)
+    end
+end
+
+local function AttachSecureQuestButton(block)
+    if not secureQuestButton or secureQuestBlock == block or InCombat()
+        or GamepadUIEnabled() or not block or type(block.id) ~= "number"
+        or block.zoneName or not block.HeaderButton then
+        return
+    end
+    secureQuestBlock = block
+    secureCheckElapsed = 0
+    secureQuestButton:ClearAllPoints()
+    secureQuestButton:SetPoint("TOPLEFT", block.HeaderButton, "TOPLEFT", 0, 0)
+    secureQuestButton:SetPoint("BOTTOMLEFT", block.HeaderButton, "BOTTOMLEFT", 0, 0)
+    local headerWidth = block.HeaderButton:GetWidth() or 0
+    local width = block.HeaderText and block.HeaderText:GetWidth() or 0
+    if width < 20 then
+        width = headerWidth
+    end
+    if headerWidth > 0 then
+        width = math.min(width, headerWidth)
+    end
+    secureQuestButton:SetWidth(math.max(width, 1))
+    secureQuestButton:SetFrameStrata(block:GetFrameStrata())
+    secureQuestButton:SetFrameLevel((block.HeaderButton:GetFrameLevel() or 0) + 1)
+    secureQuestButton:Show()
+end
+
+local function EnsureSecureQuestButton()
+    if secureQuestButton then
+        return secureQuestButton
+    end
+    if type(RegisterStateDriver) ~= "function" then
+        return nil
+    end
+    local ok, button = pcall(CreateFrame, "Button", "FQPQuestLogButton",
+        UIParent, "SecureActionButtonTemplate")
+    if not ok or type(button) ~= "table" or not button.SetAttribute then
+        return nil
+    end
+    secureQuestButton = button
+    button:SetSize(1, 1)
+    button:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -100, -100)
+    button:EnableMouse(true)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:SetAttribute("useOnKeyDown", false)
+    button:SetScript("PreClick", SecureQuestPreClick)
+    button:SetScript("PostClick", SecureQuestPostClick)
+    button:SetScript("OnUpdate", SecureQuestButtonOnUpdate)
+    button:SetScript("OnLeave", function()
+        MoveSecureQuestButtonAway(true)
+    end)
+    if not pcall(RegisterStateDriver, button, "visibility", "[combat] hide; show") then
+        button:Hide()
+        secureQuestButton = nil
+        return nil
+    end
+    button:RegisterEvent("PLAYER_REGEN_DISABLED")
+    button:RegisterEvent("PLAYER_REGEN_ENABLED")
+    button:SetScript("OnEvent", function()
+        MoveSecureQuestButtonAway(true)
+    end)
+    return button
+end
+
 local function BuildTrackerMixin()
+    EnsureSecureQuestButton()
     local mixin = CreateFromMixins(QuestObjectiveTrackerMixin)
     -- Blizzard draws the quest POI icon just left of the block text. Inside a
     -- scroll frame that overhang would be clipped, so indent quest blocks enough
@@ -1453,6 +1643,18 @@ local function BuildTrackerMixin()
             return
         end
         ClaimRegionMouse(block)
+        if block.HeaderButton and not block.fqpSecureHover then
+            block.fqpSecureHover = true
+            block.HeaderButton:HookScript("OnEnter", function()
+                AttachSecureQuestButton(block)
+            end)
+            block.HeaderButton:HookScript("OnLeave", function()
+                if secureQuestBlock == block
+                    and not (secureQuestButton and secureQuestButton:IsMouseOver()) then
+                    MoveSecureQuestButtonAway(false)
+                end
+            end)
+        end
         if not block.fqpWheel then
             block.fqpWheel = true
             block:EnableMouse(true)
@@ -1731,6 +1933,7 @@ local function RemoveTrackerModule()
     if not active or not module then
         return
     end
+    MoveSecureQuestButtonAway(true)
     if standaloneFrame then
         SetCloneEvents(standaloneFrame.professionsModule, false)
         standaloneFrame:RemoveModule(module)

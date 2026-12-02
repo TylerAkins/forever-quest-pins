@@ -6446,6 +6446,15 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         }
         function frame:SetScript(event, fn) self.scripts[event] = fn end
         function frame:GetScript(event) return self.scripts[event] end
+        function frame:SetAttribute(key, value)
+            self.attributes = self.attributes or {}
+            self.attributes[key] = value
+        end
+        function frame:GetAttribute(key)
+            return self.attributes and self.attributes[key]
+        end
+        function frame:RegisterForClicks() end
+        function frame:IsMouseOver() return self.mouseOver == true end
         function frame:HookScript(event, fn)
             local previous = self.scripts[event]
             self.scripts[event] = function(...)
@@ -6514,6 +6523,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         function frame:Hide() self.shown = false end
         function frame:SetShown(shown) self.shown = shown end
         function frame:IsShown() return self.shown end
+        function frame:IsVisible() return self.shown ~= false end
         function frame:SetVerticalScroll(value) self.scroll = value end
         function frame:GetVerticalScroll() return self.scroll or 0 end
         function frame:GetVerticalScrollRange() return self.range or 0 end
@@ -6711,9 +6721,17 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     QuestObjectiveTracker.usedBlocks = { ObjectiveTrackerBlockTemplate = { [1] = sourceBlock } }
 
     local watches = 0
+    local selectedQuest, openedMap
     C_QuestLog = {
         GetNumQuestWatches = function() return watches end,
         GetQuestIDForQuestWatchIndex = function() return nil end,
+        GetQuestUiMapID = function() return 1449 end,
+        GetNextWaypoint = function() return 1449 end,
+        SetSelectedQuest = function(id) selectedQuest = id end,
+    }
+    C_Map = {
+        OpenWorldMap = function(id) openedMap = id end,
+        GetBestMapForUnit = function() return 1449 end,
     }
     QuestCache = {}
     C_XMLUtil = { GetTemplateInfo = function() return {} end }
@@ -6737,6 +6755,13 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     }
     C_Timer = {}
     hooksecurefunc = function() end
+    RegisterStateDriver = function(frame, state, driver)
+        frame.stateDriver = state .. ":" .. driver
+    end
+    QuestMapFrame = { IsShown = function() return true end }
+    IsShiftKeyDown = function() return false end
+    IsControlKeyDown = function() return false end
+    IsAltKeyDown = function() return false end
 
     assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
     assert(loadfile("Tracker.lua"))("ForeverQuestPins", ns)
@@ -6837,6 +6862,98 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(QuestObjectiveTracker.unregisteredEvents == nil,
         "Blizzard's quest events stay active to keep its layout height valid")
     ourModule.events.QUEST_LOG_UPDATE = true
+
+    local secureOverlay
+    for _, frame in ipairs(frames) do
+        if frame.name == "FQPQuestLogButton" then secureOverlay = frame end
+    end
+    assert(secureOverlay, "the secure quest overlay is created")
+    assert(secureOverlay.stateDriver == "visibility:[combat] hide; show",
+        "the secure overlay hides through the combat state driver")
+    local detailsButton = fakeFrame("Button", nil, UIParent)
+    QuestLogQuests_GetQuestButton = function(id)
+        if id == 4242 then return detailsButton end
+    end
+    local leaveCount = 0
+    local secureBlock = fakeFrame("Frame", nil, ourModule)
+    secureBlock.id = 4242
+    secureBlock.HeaderButton = fakeFrame("Button", nil, secureBlock)
+    secureBlock.HeaderButton.width = 200
+    secureBlock.HeaderButton:SetScript("OnLeave", function()
+        leaveCount = leaveCount + 1
+    end)
+    secureBlock.HeaderText = fakeFrame("FontString", nil, secureBlock)
+    secureBlock.HeaderText.width = 120
+    ourModule:EnableBlockWheel(secureBlock)
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
+    assert(selectedQuest == 4242 and openedMap == 1449,
+        "the overlay selects the quest and opens its map")
+    assert(secureOverlay:GetAttribute("type") == "click"
+        and secureOverlay:GetAttribute("clickbutton") == detailsButton,
+        "the overlay clicks Blizzard's quest title securely")
+    assert(secureOverlay.opensQuestLog == true,
+        "a handled quest-log click marks the overlay as consumed")
+    local forwarded
+    secureBlock.HeaderButton:SetScript("OnClick", function() forwarded = true end)
+    secureOverlay.scripts.PostClick(secureOverlay, "LeftButton")
+    assert(not forwarded, "a handled quest-log click does not reach the block handler")
+    secureOverlay.opensQuestLog = false
+    secureOverlay.scripts.PostClick(secureOverlay, "RightButton")
+    assert(forwarded, "modified clicks reach the block handler")
+
+    local function AssertMovedAway()
+        assert(secureOverlay.width == 1 and #secureOverlay.points == 1,
+            "a detached overlay shrinks to one point")
+        local point = secureOverlay.points[1]
+        assert(point.point == "TOPLEFT" and point.relativeTo == UIParent
+            and point.x == -100 and point.y == -100,
+            "a detached overlay moves offscreen")
+    end
+
+    local beforeLeave = leaveCount
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave + 1,
+        "leaving the overlay closes the header hover once")
+    AssertMovedAway()
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave + 1,
+        "a detached overlay does not forward another leave")
+
+    secureBlock.HeaderButton.mouseOver = true
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave,
+        "the header keeps its hover while the mouse is still over it")
+    secureBlock.HeaderButton.mouseOver = false
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnUpdate(secureOverlay, 0.05)
+    assert(leaveCount == beforeLeave, "the overlay poll is throttled")
+    secureOverlay.scripts.OnUpdate(secureOverlay, 0.06)
+    assert(leaveCount == beforeLeave + 1,
+        "the overlay poll detaches after its interval")
+    AssertMovedAway()
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnEvent(secureOverlay, "PLAYER_REGEN_ENABLED")
+    assert(leaveCount == beforeLeave + 1,
+        "combat end moves the overlay away")
+    AssertMovedAway()
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    InCombatLockdown = function() return true end
+    selectedQuest, openedMap = nil, nil
+    secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
+    assert(selectedQuest == nil and openedMap == nil,
+        "the overlay does not open quests in combat")
+    assert(secureOverlay:GetAttribute("type") == nil
+        and secureOverlay:GetAttribute("clickbutton") == nil,
+        "the combat guard clears the secure click attributes")
+    InCombatLockdown = function() return false end
 
     local wheelBlock = fakeFrame("Frame", nil, ourModule)
     wheelBlock.HeaderButton = fakeFrame("Button", nil, wheelBlock)
@@ -6944,7 +7061,10 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         "the standalone tracker keeps its professions clone after combat")
     local eventFrame
     for _, frame in ipairs(frames) do
-        if frame.events and frame.events.PLAYER_REGEN_DISABLED then eventFrame = frame end
+        if frame.events and frame.events.PLAYER_REGEN_DISABLED
+            and frame.events.QUEST_ACCEPTED then
+            eventFrame = frame
+        end
     end
     assert(eventFrame, "the tracker registers combat events")
     assert(eventFrame.events.QUEST_ACCEPTED, "the tracker listens for quest accepts")

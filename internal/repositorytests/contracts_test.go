@@ -218,6 +218,12 @@ func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
 		"ProfessionsRecipeTrackerMixin",
 		"FQPProfessionsRecipeTracker",
 		"function frame:GetContextMenuParent()",
+		"SecureActionButtonTemplate",
+		"PreClick",
+		"clickbutton",
+		"C_QuestLog.SetSelectedQuest",
+		"C_Map.OpenWorldMap",
+		"QuestLogQuests_GetQuestButton",
 	} {
 		if !strings.Contains(tracker, contract) {
 			t.Errorf("Tracker.lua missing %q", contract)

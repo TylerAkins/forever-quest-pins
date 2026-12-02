@@ -384,12 +384,16 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
   log when the map places pins. Gamepad activation still restores Blizzard's module
   immediately because leaving our module active would disrupt Blizzard's gamepad
   targeting.
-- Quest blocks route Blizzard's `OnBlockHeaderClick` through `CreateSecureDelegate`
-  when the client provides it, with a `securecallfunction` fallback. The module
-  and blocks are addon frames, so calling the handler directly opens the quest
-  log in addon execution and makes the map write the quest log details and scroll
-  container fields as `ForeverQuestPins`, which blocks `SetPassThroughButtons` in
-  combat. The secure delegate keeps the quest log refresh secure. Zone headers
+- Plain left clicks on quest titles use a `SecureActionButtonTemplate` overlay,
+  following Questie's Forever tracker. The overlay selects the quest with
+  `C_QuestLog.SetSelectedQuest`, opens its map with `C_Map.OpenWorldMap`, finds
+  Blizzard's quest title or tracker header, and sets `clickbutton` and
+  `type=click` so Blizzard's own secure handler opens the details. Calling
+  `OnBlockHeaderClick` from addon code taints
+  `WorldMapFrame.QuestLog.layoutIndex` and the map scroll fields, which blocks
+  `SetPassThroughButtons` in combat. Modified clicks fall through to the block's
+  own handler, which keeps the secure delegate/fallback. A plain left click opens
+  the map and is consumed even when no Blizzard title is found. Zone headers
   shadow the block's `OnHeaderClick` in `AddZoneHeader` so they still toggle
   without putting the module in the quest click path. The custom quest module and
   the professions clone override `GetContextMenuParent` to return the standalone
