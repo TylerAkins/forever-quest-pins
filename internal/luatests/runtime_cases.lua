@@ -6579,11 +6579,15 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     local questClicks = 0
     local secureDelegates = 0
     local secureClickCalls = 0
+    local secureDepth = 0
     CreateSecureDelegate = function(handler)
         secureDelegates = secureDelegates + 1
         return function(...)
             secureClickCalls = secureClickCalls + 1
-            return handler(...)
+            secureDepth = secureDepth + 1
+            local result = handler(...)
+            secureDepth = secureDepth - 1
+            return result
         end
     end
     QuestObjectiveTrackerMixin = {
@@ -6722,6 +6726,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
 
     local watches = 0
     local selectedQuest, openedMap
+    local openedMapSecure = false
     C_QuestLog = {
         GetNumQuestWatches = function() return watches end,
         GetQuestIDForQuestWatchIndex = function() return nil end,
@@ -6730,7 +6735,10 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         SetSelectedQuest = function(id) selectedQuest = id end,
     }
     C_Map = {
-        OpenWorldMap = function(id) openedMap = id end,
+        OpenWorldMap = function(id)
+            openedMap = id
+            openedMapSecure = secureDepth > 0
+        end,
         GetBestMapForUnit = function() return 1449 end,
     }
     QuestCache = {}
@@ -6889,6 +6897,8 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
     assert(selectedQuest == 4242 and openedMap == 1449,
         "the overlay selects the quest and opens its map")
+    assert(openedMapSecure,
+        "the overlay opens the map through the secure call path so the quest log layout stays secure")
     assert(secureOverlay:GetAttribute("type") == "click"
         and secureOverlay:GetAttribute("clickbutton") == detailsButton,
         "the overlay clicks Blizzard's quest title securely")

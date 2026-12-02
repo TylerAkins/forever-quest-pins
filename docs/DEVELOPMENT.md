@@ -386,12 +386,13 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
   targeting.
 - Plain left clicks on quest titles use a `SecureActionButtonTemplate` overlay,
   following Questie's Forever tracker. The overlay selects the quest with
-  `C_QuestLog.SetSelectedQuest`, opens its map with `C_Map.OpenWorldMap`, finds
-  Blizzard's quest title or tracker header, and sets `clickbutton` and
-  `type=click` so Blizzard's own secure handler opens the details. Calling
-  `OnBlockHeaderClick` from addon code taints
-  `WorldMapFrame.QuestLog.layoutIndex` and the map scroll fields, which blocks
-  `SetPassThroughButtons` in combat. Modified clicks fall through to the block's
+  `C_QuestLog.SetSelectedQuest` and opens its map with `C_Map.OpenWorldMap`
+  through `ns.SecureCall`, finds Blizzard's quest title or tracker header, and
+  sets `clickbutton` and `type=click` so Blizzard's own secure handler opens the
+  details. Both calls write the quest log layout and scroll state, so running
+  them from the insecure PreClick script would taint those fields and block
+  `SetPassThroughButtons` in combat. Calling `OnBlockHeaderClick` directly from
+  addon code has the same effect. Modified clicks fall through to the block's
   own handler, which keeps the secure delegate/fallback. A plain left click opens
   the map and is consumed even when no Blizzard title is found. Zone headers
   shadow the block's `OnHeaderClick` in `AddZoneHeader` so they still toggle
