@@ -2,6 +2,11 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.3.3 - 2026-12-02
+
+- Fix beta tracker quest clicks opening the wrong quest or no quest details when Blizzard has no matching title. The click now falls back to the tracker handler.
+- Restore the **Copy Wowhead URL** context menu entry by keeping the correct quest hovered while the secure title button is active.
+
 ## 1.3.2 - 2026-12-01
 
 - Keep the beta quest tracker's quests and professions in one panel without moving Blizzard's quest or professions modules. Blizzard's tracker layout stays secure, so the map no longer reads tracker fields written by this addon.
