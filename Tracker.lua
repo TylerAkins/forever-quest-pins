@@ -1336,11 +1336,6 @@ local function AttachSecureQuestButton(block)
         or block.zoneName or not block.HeaderButton then
         return
     end
-    secureQuestBlock = block
-    secureCheckElapsed = 0
-    secureQuestButton:ClearAllPoints()
-    secureQuestButton:SetPoint("TOPLEFT", block.HeaderButton, "TOPLEFT", 0, 0)
-    secureQuestButton:SetPoint("BOTTOMLEFT", block.HeaderButton, "BOTTOMLEFT", 0, 0)
     local headerWidth = block.HeaderButton:GetWidth() or 0
     local width = block.HeaderText and block.HeaderText:GetWidth() or 0
     if width < 20 then
@@ -1349,7 +1344,23 @@ local function AttachSecureQuestButton(block)
     if headerWidth > 0 then
         width = math.min(width, headerWidth)
     end
-    secureQuestButton:SetWidth(math.max(width, 1))
+    local left = type(block.GetLeft) == "function" and block:GetLeft() or nil
+    local top = type(block.GetTop) == "function" and block:GetTop() or nil
+    local headerLeft = type(block.HeaderButton.GetLeft) == "function"
+        and block.HeaderButton:GetLeft() or nil
+    local headerTop = type(block.HeaderButton.GetTop) == "function"
+        and block.HeaderButton:GetTop() or nil
+    local x = left and headerLeft and (headerLeft - left) or 0
+    local y = top and headerTop and (top - headerTop) or 0
+    local headerHeight = block.HeaderButton:GetHeight()
+    if type(headerHeight) ~= "number" or headerHeight < 1 then
+        headerHeight = block.headerHeight or 18
+    end
+    secureQuestBlock = block
+    secureCheckElapsed = 0
+    secureQuestButton:ClearAllPoints()
+    secureQuestButton:SetPoint("TOPLEFT", block, "TOPLEFT", x, y)
+    secureQuestButton:SetSize(math.max(width, 1), headerHeight)
     secureQuestButton:SetFrameStrata(block:GetFrameStrata())
     secureQuestButton:SetFrameLevel((block.HeaderButton:GetFrameLevel() or 0) + 1)
     secureQuestButton:Show()
