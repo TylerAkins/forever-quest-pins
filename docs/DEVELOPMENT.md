@@ -292,22 +292,27 @@ require client verification.
 
 ## Quest tracker beta
 
-`Tracker.lua` creates a standalone quest module frame, `FQPStandaloneTracker`,
-parented to `UIParent` and positioned from Blizzard's `ObjectiveTrackerFrame`. It
-uses `ObjectiveTrackerModuleTemplate`, mixes in `QuestObjectiveTrackerMixin`, and
-owns its own container. Blizzard's `QuestObjectiveTracker` is removed from
-`ObjectiveTrackerFrame` and hidden while ours is active. Its quest events are
-unregistered for that time so auto-quest popups and turn-in updates are handled
-once by our module; they are registered again when Blizzard's module is restored.
-Disabling the option restores it. The addon never assigns Blizzard's
-`BuildQuestWatchInfos`, `EnumQuestWatchData`, `SetTrackerTargetButton`,
-`SelectFirstButton`, or `UpdateSmartNavigationOverrides`; the repository contract
-test checks that.
+`Tracker.lua` creates a standalone frame, `FQPStandaloneTracker`, parented to
+`UIParent` and anchored over Blizzard's tracker. It uses `ObjectiveTrackerModuleTemplate`
+for the custom quest module and a second clone module built from
+`ProfessionsRecipeTrackerMixin`, so quests and professions share one tracker panel.
+Blizzard's `ObjectiveTrackerFrame`, `QuestObjectiveTracker`, and
+`ProfessionsRecipeTracker` stay in place. Their header and modules are hidden with
+alpha 0, so Blizzard's own layout keeps writing `topModulePadding` and module state
+securely. The standalone tracker covers the hidden quest and professions area and
+ends at the hidden professions module, or the quest module when professions is
+empty. Disabling the option restores the alphas and input and hides the standalone
+frame. The addon never removes or moves Blizzard tracker modules.
 
-The standalone frame copies Blizzard's position and size when it is created and
-follows later Edit Mode position and height changes. The frame fills the Edit Mode
-height; the module scrolls inside it. It has no separate drag handler, so moving it
-outside Edit Mode does nothing.
+The standalone frame follows Edit Mode through top anchors to the source tracker and
+a bottom anchor to the hidden professions or quest module, plus a height poll. The
+custom modules use the source tracker's available height, which is the tracker height
+minus `topModulePadding`, so an empty or collapsed stock module does not cap the
+custom list. It has no separate drag handler, so moving it outside Edit Mode does
+nothing. Hidden source modules and header also stop taking mouse input, so clicks and
+camera drags pass through the uncovered tracker column. The hidden Blizzard quest
+and professions modules still update to reserve their layout space, so quest and
+professions processing runs twice while the beta is on.
 
 `Tracker.lua` is a beta feature and `enhanceQuestTracker` defaults off. A new
 `_trackerBetaSeenV2` marker forces the option off once for installs that had the
@@ -379,17 +384,26 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
   log when the map places pins. Gamepad activation still restores Blizzard's module
   immediately because leaving our module active would disrupt Blizzard's gamepad
   targeting.
-- Quest blocks route Blizzard's `OnBlockHeaderClick` through `CreateSecureDelegate`
-  when the client provides it, with a `securecallfunction` fallback. The module
-  and blocks are addon frames, so calling the handler directly opens the quest
-  log in addon execution and makes the map write the quest log details and scroll
-  container fields as `ForeverQuestPins`, which blocks `SetPassThroughButtons` in
-  combat. The secure delegate keeps the quest log refresh secure. Zone headers
+- Plain left clicks on quest titles use a `SecureActionButtonTemplate` overlay,
+  following Questie's Forever tracker. The overlay selects the quest with
+  `C_QuestLog.SetSelectedQuest`, opens its map with `C_Map.OpenWorldMap`, finds
+  Blizzard's quest title or tracker header, and sets `clickbutton` and
+  `type=click` so Blizzard's own secure handler opens the details. Calling
+  `OnBlockHeaderClick` from addon code taints
+  `WorldMapFrame.QuestLog.layoutIndex` and the map scroll fields, which blocks
+  `SetPassThroughButtons` in combat. Modified clicks fall through to the block's
+  own handler, which keeps the secure delegate/fallback. A plain left click opens
+  the map and is consumed even when no Blizzard title is found. Zone headers
   shadow the block's `OnHeaderClick` in `AddZoneHeader` so they still toggle
-  without putting the module in the quest click path. The module registers its
-  standalone container in `ObjectiveTrackerManager.moduleToContainerMap` so
-  Blizzard's `GetContextMenuParent` returns it and the right-click menu stays on
-  Blizzard's handler too.
+  without putting the module in the quest click path. The custom quest module and
+  the professions clone override `GetContextMenuParent` to return the standalone
+  container, so Blizzard's right-click menu stays on its own handler without
+  writing `ObjectiveTrackerManager.moduleToContainerMap`.
+- The professions clone is created with `ObjectiveTrackerModuleTemplate` and
+  `ProfessionsRecipeTrackerMixin` inside the standalone container. It uses
+  Blizzard's recipe data and block rendering but owns every frame and layout write,
+  so the map never sees an addon-owned Blizzard module. If the client does not
+  expose the mixin, the beta tracker shows quests only.
 - `SpokenTracker.lua` attaches Spoken's Play button to quest blocks when `Spoken`
   and `VoiceOver.QuestOverlayUI` are present. It hooks the module's `AddBlock`,
   sweeps the existing `usedBlocks` when Spoken loads and on

@@ -6446,6 +6446,15 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         }
         function frame:SetScript(event, fn) self.scripts[event] = fn end
         function frame:GetScript(event) return self.scripts[event] end
+        function frame:SetAttribute(key, value)
+            self.attributes = self.attributes or {}
+            self.attributes[key] = value
+        end
+        function frame:GetAttribute(key)
+            return self.attributes and self.attributes[key]
+        end
+        function frame:RegisterForClicks() end
+        function frame:IsMouseOver() return self.mouseOver == true end
         function frame:HookScript(event, fn)
             local previous = self.scripts[event]
             self.scripts[event] = function(...)
@@ -6472,6 +6481,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         function frame:ClearAllPoints() self.points = {} end
         function frame:SetParent(parent) self.parent = parent end
         function frame:GetParent() return self.parent end
+        function frame:GetChildren() return self.children or {} end
         function frame:SetHeight(height) self.height = height end
         function frame:GetHeight() return self.height or 0 end
         function frame:SetWidth(width) self.width = width end
@@ -6483,8 +6493,8 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         end
         function frame:SetScale() end
         function frame:GetScale() return 1 end
-        function frame:SetAlpha() end
-        function frame:GetAlpha() return 1 end
+        function frame:SetAlpha(value) self.alpha = value end
+        function frame:GetAlpha() return self.alpha or 1 end
         function frame:SetFrameStrata() end
         function frame:GetFrameStrata() return "MEDIUM" end
         function frame:SetFrameLevel(level) self.frameLevel = level end
@@ -6502,6 +6512,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
             self.mouseEnabled = enabled ~= false
             self.mouseClickEnabled = self.mouseEnabled
         end
+        function frame:IsMouseEnabled() return self.mouseEnabled == true end
         function frame:SetMouseClickEnabled(enabled)
             self.mouseClickEnabled = enabled
         end
@@ -6512,6 +6523,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         function frame:Hide() self.shown = false end
         function frame:SetShown(shown) self.shown = shown end
         function frame:IsShown() return self.shown end
+        function frame:IsVisible() return self.shown ~= false end
         function frame:SetVerticalScroll(value) self.scroll = value end
         function frame:GetVerticalScroll() return self.scroll or 0 end
         function frame:GetVerticalScrollRange() return self.range or 0 end
@@ -6598,6 +6610,7 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         AnchorBlock = function(_, block) block.anchoredOffset = block.offsetX end,
     }
     ObjectiveTrackerFrame = fakeFrame("Frame", "ObjectiveTrackerFrame")
+    ObjectiveTrackerFrame.Header = fakeFrame("Frame", nil, ObjectiveTrackerFrame)
     ObjectiveTrackerFrame.modules = {}
     ObjectiveTrackerFrame.height = 800
     function ObjectiveTrackerFrame:AddModule(module)
@@ -6648,6 +6661,33 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         end
         return self.height, false
     end
+    ProfessionsRecipeTrackerMixin = {
+        events = { "CURRENCY_DISPLAY_UPDATE", "TRACKED_RECIPE_UPDATE", "BAG_UPDATE_DELAYED" },
+        headerText = "Professions",
+        SetContainer = function(self, container)
+            self.parentContainer = container
+            self:SetParent(container)
+            if self.events then
+                for _, event in ipairs(self.events) do
+                    self:RegisterEvent(event)
+                end
+            end
+        end,
+        Update = function(self, availableHeight)
+            self.availableHeight = availableHeight
+            self.dirty = false
+            self.height = math.min(self.headerHeight or 25, availableHeight)
+            self.shown = self.height > 0
+            return self.height, false
+        end,
+        IsShown = function(self) return self.shown == true end,
+        IsCollapsed = function() return false end,
+        LayoutBlock = function(_, block) block.used = true; return true end,
+        OnEvent = function(self, event)
+            self.lastEvent = event
+            self:MarkDirty()
+        end,
+    }
     ObjectiveTrackerManager = { moduleToContainerMap = {} }
     function ObjectiveTrackerManager:SetModuleContainer(module, container)
         local previous = self.moduleToContainerMap[module]
@@ -6662,11 +6702,36 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     ObjectiveTrackerManager.moduleToContainerMap[ProfessionsRecipeTracker] = ObjectiveTrackerFrame
     ObjectiveTrackerFrame.modules[1] = QuestObjectiveTracker
     ObjectiveTrackerFrame.modules[2] = ProfessionsRecipeTracker
+    QuestObjectiveTracker.parentContainer = ObjectiveTrackerFrame
+    ProfessionsRecipeTracker.parentContainer = ObjectiveTrackerFrame
+    QuestObjectiveTracker.height = 500
+    ProfessionsRecipeTracker.height = 200
+    QuestObjectiveTracker.contentsHeight = 500
+    ProfessionsRecipeTracker.contentsHeight = 200
+    function QuestObjectiveTracker:GetContentsHeight() return self.contentsHeight or 0 end
+    function ProfessionsRecipeTracker:GetContentsHeight() return self.contentsHeight or 0 end
+    QuestObjectiveTracker:EnableMouse(true)
+    ProfessionsRecipeTracker:EnableMouse(true)
+    ObjectiveTrackerFrame.Header:EnableMouse(true)
+    local sourceBlock = fakeFrame("Frame", nil, QuestObjectiveTracker)
+    sourceBlock.HeaderButton = fakeFrame("Button", nil, sourceBlock)
+    sourceBlock.ItemButton = fakeFrame("Button", nil, sourceBlock)
+    sourceBlock.HeaderButton:EnableMouse(true)
+    sourceBlock.ItemButton:EnableMouse(true)
+    QuestObjectiveTracker.usedBlocks = { ObjectiveTrackerBlockTemplate = { [1] = sourceBlock } }
 
     local watches = 0
+    local selectedQuest, openedMap
     C_QuestLog = {
         GetNumQuestWatches = function() return watches end,
         GetQuestIDForQuestWatchIndex = function() return nil end,
+        GetQuestUiMapID = function() return 1449 end,
+        GetNextWaypoint = function() return 1449 end,
+        SetSelectedQuest = function(id) selectedQuest = id end,
+    }
+    C_Map = {
+        OpenWorldMap = function(id) openedMap = id end,
+        GetBestMapForUnit = function() return 1449 end,
     }
     QuestCache = {}
     C_XMLUtil = { GetTemplateInfo = function() return {} end }
@@ -6690,57 +6755,102 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     }
     C_Timer = {}
     hooksecurefunc = function() end
+    RegisterStateDriver = function(frame, state, driver)
+        frame.stateDriver = state .. ":" .. driver
+    end
+    QuestMapFrame = { IsShown = function() return true end }
+    IsShiftKeyDown = function() return false end
+    IsControlKeyDown = function() return false end
+    IsAltKeyDown = function() return false end
 
     assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
     assert(loadfile("Tracker.lua"))("ForeverQuestPins", ns)
     assert(ns.TryRegisterQuestTracker())
     assert(transitionRegistered, "gamepad subscribers must register interface transitions first")
+    assert(#ObjectiveTrackerFrame.modules == 2
+        and ObjectiveTrackerFrame:HasModule(QuestObjectiveTracker)
+        and ObjectiveTrackerFrame:HasModule(ProfessionsRecipeTracker),
+        "the beta starts off with Blizzard's quest and professions modules")
+    for _, frame in ipairs(frames) do
+        assert(frame.name ~= "FQPStandaloneTracker" and frame.name ~= "FQPQuestObjectiveTracker",
+            "the beta off must not create the standalone tracker or its module")
+    end
+
+    options.enhanceQuestTracker = true
+    ns.ApplyTrackerState()
     local ourModule
     local standaloneTracker
     for _, frame in ipairs(frames) do
         if frame.name == "FQPQuestObjectiveTracker" then ourModule = frame end
         if frame.name == "FQPStandaloneTracker" then standaloneTracker = frame end
     end
-    assert(ourModule, "the addon must create its tracker module")
-    assert(standaloneTracker, "the addon must create its standalone tracker container")
+    assert(ourModule, "enabling the beta creates its tracker module")
+    assert(standaloneTracker, "enabling the beta creates its standalone tracker container")
+    standaloneTracker.height = 800
+    standaloneTracker:Update()
     assert(standaloneTracker.movable ~= true,
         "the standalone tracker must not be movable outside Edit Mode")
     assert(standaloneTracker.userPlaced ~= true,
         "the standalone tracker must not save an independent position")
     assert(ourModule.Header and ourModule.Header.dragRegistered ~= true,
         "the quest header must not drag the tracker outside Edit Mode")
+    local professionsClone = standaloneTracker.professionsModule
     assert(#ObjectiveTrackerFrame.modules == 2
         and ObjectiveTrackerFrame:HasModule(QuestObjectiveTracker)
         and ObjectiveTrackerFrame:HasModule(ProfessionsRecipeTracker),
-        "the beta starts off with Blizzard's quest and professions modules")
-
-    options.enhanceQuestTracker = true
-    ns.ApplyTrackerState()
-    assert(#ObjectiveTrackerFrame.modules == 0,
-        "the standalone tracker removes Blizzard's modules from its container")
+        "the beta keeps Blizzard's modules in place as hidden layout spacers")
     assert(standaloneTracker.module == ourModule,
         "the standalone tracker owns the custom quest module")
-    assert(standaloneTracker.professionsModule == ProfessionsRecipeTracker,
-        "the standalone tracker owns the tracked professions module")
-    assert(ProfessionsRecipeTracker.parentContainer == standaloneTracker,
-        "the professions module moves into the standalone tracker")
-    assert(ProfessionsRecipeTracker.availableHeight == 392,
+    assert(professionsClone and professionsClone ~= ProfessionsRecipeTracker,
+        "the standalone tracker renders its own professions module")
+    assert(professionsClone.parentContainer == standaloneTracker,
+        "the clone professions module belongs to the standalone tracker")
+    assert(professionsClone.events.TRACKED_RECIPE_UPDATE == true,
+        "the clone professions module registers its update events")
+    assert(professionsClone.scripts.OnEvent == ProfessionsRecipeTrackerMixin.OnEvent,
+        "the clone binds the professions event handler after mixing it in")
+    professionsClone.scripts.OnEvent(professionsClone, "TRACKED_RECIPE_UPDATE", 1, false)
+    assert(professionsClone.lastEvent == "TRACKED_RECIPE_UPDATE",
+        "the clone handles tracked recipe changes")
+    assert(ProfessionsRecipeTracker.parentContainer == ObjectiveTrackerFrame,
+        "Blizzard's professions module stays in Blizzard's tracker")
+    assert(QuestObjectiveTracker.parentContainer == ObjectiveTrackerFrame,
+        "Blizzard's quest module stays in Blizzard's tracker")
+    assert(QuestObjectiveTracker.alpha == 0 and ProfessionsRecipeTracker.alpha == 0
+        and ObjectiveTrackerFrame.Header.alpha == 0,
+        "Blizzard's tracker modules are hidden but keep their layout space")
+    assert(standaloneTracker.mouseEnabled ~= true,
+        "the overlay must not take clicks for the whole tracker column")
+    assert(QuestObjectiveTracker.mouseEnabled == false
+        and ProfessionsRecipeTracker.mouseEnabled == false
+        and ObjectiveTrackerFrame.Header.mouseEnabled == false,
+        "hidden source modules must not take clicks through the overlay")
+    assert(sourceBlock.HeaderButton.mouseEnabled == false
+        and sourceBlock.ItemButton.mouseEnabled == false,
+        "hidden source blocks and buttons must not take clicks")
+    assert(professionsClone.availableHeight == 392,
         "professions are capped at half the tracker height")
-    assert(ProfessionsRecipeTracker.shown == true,
-        "the professions module remains visible below the quest module")
+    assert(professionsClone.shown == true,
+        "the clone professions module remains visible below the quest module")
     assert(ourModule.availableHeight == 750,
         "the quest module gets the tracker height above the professions module")
-    assert(QuestObjectiveTracker.shown == false)
-    assert(ObjectiveTrackerManager:GetContainerForModule(ourModule) == standaloneTracker,
-        "the standalone module's context menu parent is its own container")
+    assert(QuestObjectiveTracker.shown == true,
+        "Blizzard's quest module stays shown so its layout height is valid")
+    assert(professionsClone:GetContextMenuParent() == standaloneTracker,
+        "the clone professions context menu uses the standalone tracker")
+    assert(ourModule:GetContextMenuParent() == standaloneTracker,
+        "the custom quest context menu uses the standalone tracker")
+    local top = standaloneTracker.points[1]
+    assert(top and top.point == "TOPLEFT" and top.relativeTo == ObjectiveTrackerFrame,
+        "the standalone tracker overlays the source tracker top")
+    local bottom = standaloneTracker.points[3]
+    assert(bottom and bottom.point == "BOTTOMLEFT"
+        and bottom.relativeTo == ProfessionsRecipeTracker,
+        "the standalone tracker ends at the hidden professions module")
     ObjectiveTrackerFrame.point = "TOPLEFT"
     ObjectiveTrackerFrame.relativePoint = "TOPLEFT"
     ObjectiveTrackerFrame.x, ObjectiveTrackerFrame.y = 10, -10
     standaloneTracker.scripts.OnUpdate(standaloneTracker, 1)
-    local moved = standaloneTracker.points and standaloneTracker.points[#standaloneTracker.points]
-    assert(moved and moved.point == "TOPLEFT"
-        and moved.x == 10 and moved.y == -10,
-        "the standalone tracker follows Edit Mode position changes")
     assert(secureDelegates >= 1, "the tracker builds secure delegates for quest clicks and module moves")
     assert(ns.trackerClickSecured == "delegate", "the client's secure delegate is used for quest clicks")
     assert(ourModule.OnBlockHeaderClick ~= QuestObjectiveTrackerMixin.OnBlockHeaderClick,
@@ -6749,10 +6859,101 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     ourModule.OnBlockHeaderClick(ourModule, {}, "LeftButton")
     assert(secureClickCalls == 1 and questClicks == 1,
         "the secure delegate still calls Blizzard's quest click handler")
-    assert(QuestObjectiveTracker.unregisteredEvents
-        and QuestObjectiveTracker.unregisteredEvents.QUEST_LOG_UPDATE,
-        "Blizzard's quest events are suspended while our module is active")
+    assert(QuestObjectiveTracker.unregisteredEvents == nil,
+        "Blizzard's quest events stay active to keep its layout height valid")
     ourModule.events.QUEST_LOG_UPDATE = true
+
+    local secureOverlay
+    for _, frame in ipairs(frames) do
+        if frame.name == "FQPQuestLogButton" then secureOverlay = frame end
+    end
+    assert(secureOverlay, "the secure quest overlay is created")
+    assert(secureOverlay.stateDriver == "visibility:[combat] hide; show",
+        "the secure overlay hides through the combat state driver")
+    local detailsButton = fakeFrame("Button", nil, UIParent)
+    QuestLogQuests_GetQuestButton = function(id)
+        if id == 4242 then return detailsButton end
+    end
+    local leaveCount = 0
+    local secureBlock = fakeFrame("Frame", nil, ourModule)
+    secureBlock.id = 4242
+    secureBlock.HeaderButton = fakeFrame("Button", nil, secureBlock)
+    secureBlock.HeaderButton.width = 200
+    secureBlock.HeaderButton:SetScript("OnLeave", function()
+        leaveCount = leaveCount + 1
+    end)
+    secureBlock.HeaderText = fakeFrame("FontString", nil, secureBlock)
+    secureBlock.HeaderText.width = 120
+    ourModule:EnableBlockWheel(secureBlock)
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
+    assert(selectedQuest == 4242 and openedMap == 1449,
+        "the overlay selects the quest and opens its map")
+    assert(secureOverlay:GetAttribute("type") == "click"
+        and secureOverlay:GetAttribute("clickbutton") == detailsButton,
+        "the overlay clicks Blizzard's quest title securely")
+    assert(secureOverlay.opensQuestLog == true,
+        "a handled quest-log click marks the overlay as consumed")
+    local forwarded
+    secureBlock.HeaderButton:SetScript("OnClick", function() forwarded = true end)
+    secureOverlay.scripts.PostClick(secureOverlay, "LeftButton")
+    assert(not forwarded, "a handled quest-log click does not reach the block handler")
+    secureOverlay.opensQuestLog = false
+    secureOverlay.scripts.PostClick(secureOverlay, "RightButton")
+    assert(forwarded, "modified clicks reach the block handler")
+
+    local function AssertMovedAway()
+        assert(secureOverlay.width == 1 and #secureOverlay.points == 1,
+            "a detached overlay shrinks to one point")
+        local point = secureOverlay.points[1]
+        assert(point.point == "TOPLEFT" and point.relativeTo == UIParent
+            and point.x == -100 and point.y == -100,
+            "a detached overlay moves offscreen")
+    end
+
+    local beforeLeave = leaveCount
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave + 1,
+        "leaving the overlay closes the header hover once")
+    AssertMovedAway()
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave + 1,
+        "a detached overlay does not forward another leave")
+
+    secureBlock.HeaderButton.mouseOver = true
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnLeave(secureOverlay)
+    assert(leaveCount == beforeLeave,
+        "the header keeps its hover while the mouse is still over it")
+    secureBlock.HeaderButton.mouseOver = false
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnUpdate(secureOverlay, 0.05)
+    assert(leaveCount == beforeLeave, "the overlay poll is throttled")
+    secureOverlay.scripts.OnUpdate(secureOverlay, 0.06)
+    assert(leaveCount == beforeLeave + 1,
+        "the overlay poll detaches after its interval")
+    AssertMovedAway()
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    beforeLeave = leaveCount
+    secureOverlay.scripts.OnEvent(secureOverlay, "PLAYER_REGEN_ENABLED")
+    assert(leaveCount == beforeLeave + 1,
+        "combat end moves the overlay away")
+    AssertMovedAway()
+
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    InCombatLockdown = function() return true end
+    selectedQuest, openedMap = nil, nil
+    secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
+    assert(selectedQuest == nil and openedMap == nil,
+        "the overlay does not open quests in combat")
+    assert(secureOverlay:GetAttribute("type") == nil
+        and secureOverlay:GetAttribute("clickbutton") == nil,
+        "the combat guard clears the secure click attributes")
+    InCombatLockdown = function() return false end
 
     local wheelBlock = fakeFrame("Frame", nil, ourModule)
     wheelBlock.HeaderButton = fakeFrame("Button", nil, wheelBlock)
@@ -6780,9 +6981,13 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(popupBlock.mouseClickEnabled == true,
         "auto-quest popups keep their row click so the popup opens")
     local reusedBlock = fakeFrame("Frame", nil, ourModule)
+    reusedBlock.ItemButton = fakeFrame("Button", nil, reusedBlock)
+    reusedBlock.ItemButton:EnableMouse(false)
     ourModule:EnableBlockWheel(reusedBlock)
     assert(reusedBlock.mouseClickEnabled == false,
         "a plain block starts without row clicks")
+    assert(reusedBlock.ItemButton.mouseEnabled == true,
+        "the custom block claims a pooled item button for clicks")
     reusedBlock.zoneName = "Darkshore"
     ourModule:EnableBlockWheel(reusedBlock)
     assert(reusedBlock.mouseClickEnabled == true,
@@ -6793,15 +6998,25 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(#ObjectiveTrackerFrame.modules == 2
         and ObjectiveTrackerFrame:HasModule(QuestObjectiveTracker)
         and ObjectiveTrackerFrame:HasModule(ProfessionsRecipeTracker),
-        "disabling the beta restores both Blizzard modules")
-    assert(standaloneTracker.module == nil, "disabling the beta clears the standalone tracker")
-    assert(standaloneTracker.professionsModule == nil,
-        "disabling the beta clears the standalone professions module")
+        "disabling the beta keeps Blizzard's modules in place")
+    assert(standaloneTracker.module == nil, "disabling the beta clears the standalone quest module")
     assert(ProfessionsRecipeTracker.parentContainer == ObjectiveTrackerFrame,
-        "the professions module returns to Blizzard's tracker")
+        "the professions module never leaves Blizzard's tracker")
+    assert(QuestObjectiveTracker.alpha == 1 and ProfessionsRecipeTracker.alpha == 1
+        and ObjectiveTrackerFrame.Header.alpha == 1,
+        "disabling the beta restores Blizzard's tracker alphas")
+    assert(professionsClone.events.TRACKED_RECIPE_UPDATE == nil,
+        "disabling the beta suspends the clone professions events")
+    assert(QuestObjectiveTracker.mouseEnabled == true
+        and ProfessionsRecipeTracker.mouseEnabled == true
+        and ObjectiveTrackerFrame.Header.mouseEnabled == true,
+        "disabling the beta restores Blizzard's tracker input")
+    assert(sourceBlock.HeaderButton.mouseEnabled == true
+        and sourceBlock.ItemButton.mouseEnabled == true,
+        "disabling the beta restores hidden source block input")
     assert(ourModule.shown == false)
-    assert(QuestObjectiveTracker.events.QUEST_LOG_UPDATE == true,
-        "Blizzard's quest events are restored with its module")
+    assert(QuestObjectiveTracker.unregisteredEvents == nil,
+        "Blizzard's quest events stay active")
     assert(ourModule.unregisteredEvents and ourModule.unregisteredEvents.QUEST_LOG_UPDATE,
         "our module's quest events are suspended while the beta is off")
 
@@ -6816,10 +7031,12 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
 
     gamepad = false
     ns.ApplyTrackerState()
-    assert(#ObjectiveTrackerFrame.modules == 0,
-        "the standalone tracker replaces Blizzard's modules")
+    assert(#ObjectiveTrackerFrame.modules == 2,
+        "the standalone tracker leaves Blizzard's modules in place")
     assert(standaloneTracker.module == ourModule)
-    assert(standaloneTracker.professionsModule == ProfessionsRecipeTracker)
+    assert(standaloneTracker.professionsModule == professionsClone)
+    assert(professionsClone.events.TRACKED_RECIPE_UPDATE == true,
+        "the clone professions events resume with the beta")
     assert(ourModule.events.QUEST_LOG_UPDATE == true,
         "our module's quest events are restored with the beta")
 
@@ -6829,22 +7046,25 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(#ObjectiveTrackerFrame.modules == 2
         and ObjectiveTrackerFrame:HasModule(QuestObjectiveTracker)
         and ObjectiveTrackerFrame:HasModule(ProfessionsRecipeTracker),
-        "gamepad init must restore Blizzard's modules even in combat")
+        "gamepad init must keep Blizzard's modules")
     assert(standaloneTracker.module == nil, "gamepad init hides the standalone tracker")
-    assert(standaloneTracker.professionsModule == nil,
-        "gamepad init restores the professions module to Blizzard's tracker")
+    assert(QuestObjectiveTracker.alpha == 1 and ProfessionsRecipeTracker.alpha == 1,
+        "gamepad init restores Blizzard's tracker alphas")
 
     gamepad = false
     InCombatLockdown = function() return false end
     options.enhanceQuestTracker = true
     ns.ApplyTrackerState()
-    assert(#ObjectiveTrackerFrame.modules == 0, "the standalone tracker stays active")
+    assert(#ObjectiveTrackerFrame.modules == 2, "the standalone tracker stays active")
     assert(standaloneTracker.module == ourModule)
-    assert(standaloneTracker.professionsModule == ProfessionsRecipeTracker,
-        "the standalone tracker keeps the professions module after combat")
+    assert(standaloneTracker.professionsModule == professionsClone,
+        "the standalone tracker keeps its professions clone after combat")
     local eventFrame
     for _, frame in ipairs(frames) do
-        if frame.events and frame.events.PLAYER_REGEN_DISABLED then eventFrame = frame end
+        if frame.events and frame.events.PLAYER_REGEN_DISABLED
+            and frame.events.QUEST_ACCEPTED then
+            eventFrame = frame
+        end
     end
     assert(eventFrame, "the tracker registers combat events")
     assert(eventFrame.events.QUEST_ACCEPTED, "the tracker listens for quest accepts")
@@ -6858,8 +7078,8 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     eventFrame.scripts.OnEvent(eventFrame, "PLAYER_REGEN_DISABLED")
     assert(standaloneTracker.module == ourModule,
         "combat keeps the standalone tracker instead of reverting to Blizzard's")
-    assert(#ObjectiveTrackerFrame.modules == 0,
-        "Blizzard's quest module stays removed during combat")
+    assert(#ObjectiveTrackerFrame.modules == 2,
+        "Blizzard's modules stay in place during combat")
     InCombatLockdown = function() return false end
     eventFrame.scripts.OnEvent(eventFrame, "PLAYER_REGEN_ENABLED")
     assert(standaloneTracker.module == ourModule,
@@ -6895,10 +7115,21 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     assert(ourModule.ContentsFrame.height == 108, "short content has no scroll range")
     assert(ourModule.ScrollFrame.range == 0, "short content does not scroll")
 
+    QuestObjectiveTracker.contentsHeight = 0
+    ProfessionsRecipeTracker.contentsHeight = 0
+    standaloneTracker:Update()
+    assert(ourModule.availableHeight == 750,
+        "the custom viewport uses the source available height when stock modules are empty")
+    assert(#standaloneTracker.points == 2,
+        "empty stock content falls back to a top-only overlay")
+    QuestObjectiveTracker.contentsHeight = 500
+    ProfessionsRecipeTracker.contentsHeight = 200
+    standaloneTracker:Update()
+
     ourModule.collapsed = true
     ourModule.shown = true
     standaloneTracker:Update()
-    local collapsedPoint = ProfessionsRecipeTracker.points[1]
+    local collapsedPoint = standaloneTracker.professionsModule.points[1]
     assert(collapsedPoint and collapsedPoint.point == "TOPLEFT"
         and collapsedPoint.relativeTo == ourModule
         and collapsedPoint.y == -35,

@@ -61,34 +61,98 @@ local function SecureCall(handler, ...)
     return ns.SecureCall(handler, ...)
 end
 
-local function RemoveModuleSecurely(container, module)
-    return SecureCall(function(target, value)
-        target:RemoveModule(value)
-    end, container, module)
-end
-
-local function AddModuleSecurely(container, module)
-    return SecureCall(function(target, value)
-        target:AddModule(value)
-    end, container, module)
-end
-
-local function SetModuleContainerSecurely(manager, module, container)
-    return SecureCall(function(target, value, destination)
-        target:SetModuleContainer(value, destination)
-    end, manager, module, container)
-end
-
-local function SetModuleMapSecurely(manager, module, container)
-    return SecureCall(function(target, value, destination)
-        target.moduleToContainerMap[value] = destination
-    end, manager, module, container)
-end
-
 local function SetContainerSecurely(module, container)
     return SecureCall(function(target, destination)
         target:SetContainer(destination)
     end, module, container)
+end
+
+local hiddenSourceAlpha = {}
+
+local function HideSourceFrame(frame)
+    if not frame or hiddenSourceAlpha[frame] ~= nil
+        or type(frame.GetAlpha) ~= "function" or type(frame.SetAlpha) ~= "function" then
+        return
+    end
+    hiddenSourceAlpha[frame] = frame:GetAlpha() or 1
+    frame:SetAlpha(0)
+end
+
+local function RestoreSourceFrames()
+    for frame, alpha in pairs(hiddenSourceAlpha) do
+        if type(frame.SetAlpha) == "function" then
+            frame:SetAlpha(alpha)
+        end
+    end
+    for frame in pairs(hiddenSourceAlpha) do
+        hiddenSourceAlpha[frame] = nil
+    end
+end
+
+local hiddenSourceInput = {}
+
+local function DisableRegionMouse(region)
+    if not region or hiddenSourceInput[region] or type(region.EnableMouse) ~= "function" then
+        return
+    end
+    if type(region.IsMouseEnabled) == "function" and not region:IsMouseEnabled() then
+        return
+    end
+    hiddenSourceInput[region] = true
+    region:EnableMouse(false)
+end
+
+local function DisableChildMouse(region, depth)
+    if not region or depth <= 0 or type(region.GetChildren) ~= "function" then
+        return
+    end
+    local ok, children = pcall(region.GetChildren, region)
+    if not ok or type(children) ~= "table" then
+        return
+    end
+    for _, child in ipairs(children) do
+        DisableRegionMouse(child)
+        DisableChildMouse(child, depth - 1)
+    end
+end
+
+local function SuppressSourceInput(module)
+    if not module then
+        return
+    end
+    DisableRegionMouse(module)
+    DisableRegionMouse(module.Header)
+    DisableChildMouse(module.Header, 2)
+    for _, byTemplate in pairs(module.usedBlocks or {}) do
+        if type(byTemplate) == "table" then
+            for _, block in pairs(byTemplate) do
+                DisableRegionMouse(block)
+                DisableRegionMouse(block.HeaderButton)
+                DisableRegionMouse(block.ItemButton)
+                DisableRegionMouse(block.poiButton)
+                DisableRegionMouse(block.rightEdgeFrame)
+            end
+        end
+    end
+end
+
+local function ClaimRegionMouse(region)
+    if not region then
+        return
+    end
+    hiddenSourceInput[region] = nil
+    if type(region.EnableMouse) == "function" then
+        region:EnableMouse(true)
+    end
+end
+
+local function RestoreSourceInput()
+    for region in pairs(hiddenSourceInput) do
+        if type(region.EnableMouse) == "function" then
+            region:EnableMouse(true)
+        end
+        hiddenSourceInput[region] = nil
+    end
 end
 
 local trackerMixin
@@ -104,54 +168,15 @@ local lastSignature
 local gamepadRegistered = false
 local eventFrame
 local registerRetries = 0
-local blizzardEventsSuspended = false
 local standaloneFrame
+local MoveSecureQuestButtonAway
 
-local function CopyFramePosition(target, source)
-    if not target or not source or not source.GetPoint then
-        return false
-    end
-    local point, relativeTo, relativePoint, x, y = source:GetPoint(1)
-    if not point then
-        return false
-    end
-    target:ClearAllPoints()
-    target:SetPoint(point, relativeTo or UIParent, relativePoint or point, x or 0, y or 0)
-    return true
-end
-
-local function FramePositionKey(source)
-    if not source or not source.GetPoint then
-        return nil
-    end
-    local point, relativeTo, relativePoint, x, y = source:GetPoint(1)
-    if not point then
-        return nil
-    end
-    return tostring(point) .. ":" .. tostring(relativeTo) .. ":"
-        .. tostring(relativePoint) .. ":" .. tostring(x or 0) .. ":"
-        .. tostring(y or 0)
-end
-
-local function CopyFrameLayout(target, source)
+local function CopyFrameStyle(target, source)
     if not source then
         return
     end
-    if not CopyFramePosition(target, source) then
-        target:ClearAllPoints()
-        target:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -20)
-    end
-    local sourceHeight = source.editModeHeight
-    if not sourceHeight and source.GetHeight then
-        sourceHeight = source:GetHeight()
-    end
-    local sourceWidth = source.GetWidth and source:GetWidth() or 0
-    target:SetSize(math.max(sourceWidth or 0, 200), math.max(sourceHeight or 0, 300))
     if source.GetScale and target.SetScale then
         target:SetScale(source:GetScale())
-    end
-    if source.GetAlpha and target.SetAlpha then
-        target:SetAlpha(source:GetAlpha())
     end
     if source.GetFrameStrata and target.SetFrameStrata then
         target:SetFrameStrata(source:GetFrameStrata())
@@ -164,23 +189,63 @@ local function CopyFrameLayout(target, source)
     end
 end
 
--- The standalone frame is not part of Edit Mode. Read the tracker's current
--- viewport height so the height slider still controls how much it shows.
-local function SourceTrackerHeight()
+local function SourceProfessionsModule()
+    return _G.ProfessionsRecipeTracker
+end
+
+local function HasContents(frame)
+    if not frame then
+        return false
+    end
+    if type(frame.GetContentsHeight) == "function" then
+        local ok, height = pcall(frame.GetContentsHeight, frame)
+        return ok and type(height) == "number" and height > 0
+    end
+    return type(frame.GetHeight) == "function" and (frame:GetHeight() or 0) > 1
+end
+
+local function SourceAvailableHeight()
     local source = ObjectiveTrackerFrame
     if not source then
-        return nil
+        return 80
     end
-    local height = source.GetHeight and source:GetHeight()
+    local height = source.GetHeight and source:GetHeight() or 0
     local editHeight = source.editModeHeight
-    if type(editHeight) == "number" and editHeight > 0
-        and (type(height) ~= "number" or editHeight > height) then
+    if type(editHeight) == "number" and editHeight > height then
         height = editHeight
     end
-    if type(height) == "number" and height > 0 then
-        return height
+    local padding = source.topModulePadding
+    if type(padding) ~= "number" then
+        padding = 0
+    end
+    return math.max(height - padding, 80)
+end
+
+local function BottomSourceFrame()
+    local professions = SourceProfessionsModule()
+    if HasContents(professions) then
+        return professions
+    end
+    if HasContents(QuestObjectiveTracker) then
+        return QuestObjectiveTracker
     end
     return nil
+end
+
+local function UpdateFrameAnchors(frame)
+    if not frame or not ObjectiveTrackerFrame then
+        return
+    end
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", ObjectiveTrackerFrame, "TOPLEFT", 0, 0)
+    frame:SetPoint("TOPRIGHT", ObjectiveTrackerFrame, "TOPRIGHT", 0, 0)
+    local bottom = BottomSourceFrame()
+    if bottom then
+        frame:SetPoint("BOTTOMLEFT", bottom, "BOTTOMLEFT", 0, 0)
+        frame:SetPoint("BOTTOMRIGHT", bottom, "BOTTOMRIGHT", 0, 0)
+    else
+        frame:SetHeight(80)
+    end
 end
 
 local function CreateStandaloneContainer()
@@ -188,15 +253,13 @@ local function CreateStandaloneContainer()
         return standaloneFrame
     end
     local frame = CreateFrame("Frame", "FQPStandaloneTracker", UIParent)
-    CopyFrameLayout(frame, ObjectiveTrackerFrame)
-    frame.sourcePoint = FramePositionKey(ObjectiveTrackerFrame)
+    CopyFrameStyle(frame, ObjectiveTrackerFrame)
+    frame:SetAlpha(ObjectiveTrackerFrame and ObjectiveTrackerFrame.GetAlpha
+        and ObjectiveTrackerFrame:GetAlpha() or 1)
     frame.module = nil
     frame.professionsModule = nil
     frame.dirty = false
-    -- The frame fills the source tracker's height. The modules scroll inside
-    -- it, using the same height as its viewport.
-    frame.availableHeight = frame:GetHeight()
-    local sourceHeight = SourceTrackerHeight()
+    frame.bottomKey = nil
 
     function frame:MarkDirty()
         if self.dirty then
@@ -215,7 +278,7 @@ local function CreateStandaloneContainer()
     end
 
     function frame:GetAvailableHeight()
-        return SourceTrackerHeight() or self.availableHeight or self:GetHeight()
+        return SourceAvailableHeight()
     end
 
     function frame:IsCollapsed()
@@ -253,11 +316,6 @@ local function CreateStandaloneContainer()
         self:MarkDirty()
     end
 
-    function frame:ClearProfessionsModule()
-        self.professionsModule = nil
-        self:MarkDirty()
-    end
-
     function frame:RemoveModule(module)
         if self.module == module then
             self.module = nil
@@ -289,6 +347,14 @@ local function CreateStandaloneContainer()
 
     function frame:Update()
         self.dirty = false
+        if not active then
+            MoveSecureQuestButtonAway()
+            self:Hide()
+            return
+        end
+        SuppressSourceInput(ObjectiveTrackerFrame and ObjectiveTrackerFrame.Header)
+        SuppressSourceInput(QuestObjectiveTracker)
+        SuppressSourceInput(SourceProfessionsModule())
         local quest = self.module
         local professions = self.professionsModule
         if not quest and not professions then
@@ -296,6 +362,7 @@ local function CreateStandaloneContainer()
             return
         end
 
+        UpdateFrameAnchors(self)
         local width = self:GetWidth()
         local available = self:GetAvailableHeight()
         local bottomInset = BottomViewportInset()
@@ -304,26 +371,20 @@ local function CreateStandaloneContainer()
         local professionsHeight = 0
 
         if professions then
-            -- ProfessionsRecipeTracker is a protected Blizzard module. Run its
-            -- layout writes through a secure delegate so a combat map open does
-            -- not see ForeverQuestPins as the taint source.
-            local shown, height = SecureCall(function()
-                professions:SetWidth(width)
-                if professions.Header and professions.Header.SetWidth and width > 1 then
-                    professions.Header:SetWidth(width)
-                end
-                local maxProfessions = contentHeight
-                if quest then
-                    local questHeaderHeight = quest.headerHeight or 0
-                    maxProfessions = math.min(
-                        math.max(0, contentHeight - questHeaderHeight - spacing),
-                        math.floor(contentHeight * PROFESSIONS_MAX_SHARE))
-                end
-                professions:Update(maxProfessions, true)
-                return professions:IsShown(), professions:GetHeight() or 0
-            end)
-            if shown then
-                professionsHeight = height or 0
+            professions:SetWidth(width)
+            if professions.Header and professions.Header.SetWidth and width > 1 then
+                professions.Header:SetWidth(width)
+            end
+            local maxProfessions = contentHeight
+            if quest then
+                local questHeaderHeight = quest.headerHeight or 0
+                maxProfessions = math.min(
+                    math.max(0, contentHeight - questHeaderHeight - spacing),
+                    math.floor(contentHeight * PROFESSIONS_MAX_SHARE))
+            end
+            professions:Update(maxProfessions, true)
+            if professions:IsShown() then
+                professionsHeight = professions:GetHeight() or 0
             end
         end
 
@@ -339,101 +400,80 @@ local function CreateStandaloneContainer()
         end
 
         if professions and professions:IsShown() then
-            SecureCall(function()
-                professions:ClearAllPoints()
-                if quest and quest:IsShown() then
-                    if quest.IsCollapsed and quest:IsCollapsed() then
-                        local headerHeight = quest.headerHeight or 0
-                        professions:SetPoint("TOPLEFT", quest, "TOPLEFT", 0, -headerHeight - spacing)
-                        professions:SetPoint("TOPRIGHT", quest, "TOPRIGHT", 0, -headerHeight - spacing)
-                    else
-                        professions:SetPoint("TOPLEFT", quest, "BOTTOMLEFT", 0, -spacing)
-                        professions:SetPoint("TOPRIGHT", quest, "BOTTOMRIGHT", 0, -spacing)
-                    end
+            professions:ClearAllPoints()
+            if quest and quest:IsShown() then
+                if quest.IsCollapsed and quest:IsCollapsed() then
+                    local headerHeight = quest.headerHeight or 0
+                    professions:SetPoint("TOPLEFT", quest, "TOPLEFT", 0, -headerHeight - spacing)
+                    professions:SetPoint("TOPRIGHT", quest, "TOPRIGHT", 0, -headerHeight - spacing)
                 else
-                    professions:SetPoint("TOPLEFT", self, "TOPLEFT", 0, 0)
-                    professions:SetPoint("TOPRIGHT", self, "TOPRIGHT", 0, 0)
+                    professions:SetPoint("TOPLEFT", quest, "BOTTOMLEFT", 0, -spacing)
+                    professions:SetPoint("TOPRIGHT", quest, "BOTTOMRIGHT", 0, -spacing)
                 end
-            end)
+            else
+                professions:SetPoint("TOPLEFT", self, "TOPLEFT", 0, 0)
+                professions:SetPoint("TOPRIGHT", self, "TOPRIGHT", 0, 0)
+            end
         end
 
-        self:SetHeight(available)
         self:SetShown((quest and quest:IsShown()) or (professions and professions:IsShown()) or false)
     end
 
-    -- Edit Mode changes the source frame's position and height without an event
-    -- our tracker listens to. Poll it cheaply and follow both.
+    -- Edit Mode changes the source frame's bottom without an event our tracker
+    -- listens to. The top and width follow through anchors; poll the bottom
+    -- source height so the custom tracker keeps the same viewport.
     frame:SetScript("OnUpdate", function(self, elapsed)
         self.heightCheck = (self.heightCheck or 0) + elapsed
         if self.heightCheck < 0.25 then
             return
         end
         self.heightCheck = 0
-        local sourcePoint = FramePositionKey(ObjectiveTrackerFrame)
-        if sourcePoint and sourcePoint ~= self.sourcePoint then
-            self.sourcePoint = sourcePoint
-            CopyFramePosition(self, ObjectiveTrackerFrame)
-        end
-        local height = SourceTrackerHeight()
-        if height and height ~= sourceHeight then
-            sourceHeight = height
+        local bottom = BottomSourceFrame()
+        local key = tostring(bottom) .. ":" .. tostring(bottom and bottom:GetHeight() or 0)
+            .. ":" .. tostring(SourceAvailableHeight())
+        if key ~= self.bottomKey then
+            self.bottomKey = key
             self:MarkDirty()
         end
+        SuppressSourceInput(QuestObjectiveTracker)
+        SuppressSourceInput(SourceProfessionsModule())
     end)
 
     standaloneFrame = frame
     return frame
 end
 
-local function ProfessionsModule()
-    local tracker = _G.ProfessionsRecipeTracker
-    if type(tracker) ~= "table" then
+local function CreateProfessionsClone(container)
+    if type(ProfessionsRecipeTrackerMixin) ~= "table" then
         return nil
     end
-    return tracker
+    local ok, frame = pcall(CreateFrame, "Frame", "FQPProfessionsRecipeTracker",
+        container, "ObjectiveTrackerModuleTemplate")
+    if not ok or type(frame) ~= "table" or not frame.Header then
+        return nil
+    end
+    Mixin(frame, ProfessionsRecipeTrackerMixin)
+    -- The template binds OnEvent to the base module mixin at creation. Bind it
+    -- again after the professions mixin so tracked-recipe changes redraw.
+    frame:SetScript("OnEvent", ProfessionsRecipeTrackerMixin.OnEvent)
+    frame:SetHeader(PROFESSIONS_TRACKER_HEADER_PROFESSION or "Professions")
+    function frame:GetContextMenuParent()
+        return self.parentContainer or container
+    end
+    return frame
 end
 
-local function MoveProfessionsModule(container)
-    local professions = ProfessionsModule()
-    if not professions or not container then
-        return false
+local function SetCloneEvents(clone, register)
+    if not clone or type(clone.events) ~= "table" then
+        return
     end
-    local current = ObjectiveTrackerManager
-        and ObjectiveTrackerManager.GetContainerForModule
-        and ObjectiveTrackerManager:GetContainerForModule(professions)
-    if current == container then
-        return true
+    for _, event in ipairs(clone.events) do
+        if register then
+            clone:RegisterEvent(event)
+        else
+            clone:UnregisterEvent(event)
+        end
     end
-    if not ObjectiveTrackerFrame or type(ObjectiveTrackerFrame.RemoveModule) ~= "function" then
-        return false
-    end
-    if current ~= ObjectiveTrackerFrame
-        and not (ObjectiveTrackerFrame.HasModule
-            and ObjectiveTrackerFrame:HasModule(professions)) then
-        return false
-    end
-    RemoveModuleSecurely(ObjectiveTrackerFrame, professions)
-    if ObjectiveTrackerManager and ObjectiveTrackerManager.moduleToContainerMap then
-        SetModuleMapSecurely(ObjectiveTrackerManager, professions, container)
-    end
-    container:SetProfessionsModule(professions)
-    return true
-end
-
-local function RestoreProfessionsModule()
-    local container = standaloneFrame
-    local professions = container and container.professionsModule
-    if not professions then
-        return false
-    end
-    container:ClearProfessionsModule()
-    if ObjectiveTrackerManager and ObjectiveTrackerManager.moduleToContainerMap then
-        SetModuleMapSecurely(ObjectiveTrackerManager, professions, ObjectiveTrackerFrame)
-    end
-    if ObjectiveTrackerFrame and type(ObjectiveTrackerFrame.AddModule) == "function" then
-        AddModuleSecurely(ObjectiveTrackerFrame, professions)
-    end
-    return true
 end
 
 local function InCombat()
@@ -971,8 +1011,65 @@ function ns.PrintTrackerDebug()
             tostring(status.buttons),
             tostring(status.shown)))
     end
-    local watched = C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or "?"
-    local ok, infos = pcall(module.BuildQuestWatchInfos, module)
+    local professions = standaloneFrame and standaloneFrame.professionsModule
+    p(("professions clone=%s mixin=%s parent=%s shown=%s height=%s contents=%s available=%s state=%s displayable=%s events=%s tried=%s skipped=%s"):format(
+        tostring(professions ~= nil),
+        tostring(type(ProfessionsRecipeTrackerMixin) == "table"),
+        tostring(professions and professions.parentContainer == standaloneFrame),
+        tostring(professions and professions:IsShown()),
+        tostring(professions and professions:GetHeight()),
+        tostring(professions and professions.contentsHeight),
+        tostring(professions and professions.availableHeight),
+        tostring(professions and professions.state),
+        tostring(professions and professions.IsDisplayable and professions:IsDisplayable()),
+        tostring(professions and professions.events and #professions.events or 0),
+        tostring(professions and professions.hasTriedBlocks),
+        tostring(professions and professions.hasSkippedBlocks)))
+    local sourceProfessions = _G.ProfessionsRecipeTracker
+    p(("professions source shown=%s height=%s contents=%s available=%s state=%s tried=%s skipped=%s"):format(
+        tostring(sourceProfessions and sourceProfessions:IsShown()),
+        tostring(sourceProfessions and sourceProfessions:GetHeight()),
+        tostring(sourceProfessions and sourceProfessions.contentsHeight),
+        tostring(sourceProfessions and sourceProfessions.availableHeight),
+        tostring(sourceProfessions and sourceProfessions.state),
+        tostring(sourceProfessions and sourceProfessions.hasTriedBlocks),
+        tostring(sourceProfessions and sourceProfessions.hasSkippedBlocks)))
+    if C_TradeSkillUI and type(C_TradeSkillUI.GetRecipesTracked) == "function" then
+        local function Count(recraft)
+            local ok, list = pcall(C_TradeSkillUI.GetRecipesTracked, recraft)
+            return ok and type(list) == "table" and #list or "?"
+        end
+        p(("professions tracked recipes normal=%s recraft=%s"):format(Count(false), Count(true)))
+    end
+    local function FirstBlock(tracker)
+        for _, byTemplate in pairs(tracker.usedBlocks or {}) do
+            for _, block in pairs(byTemplate) do
+                return block
+            end
+        end
+    end
+    local customBlock = FirstBlock(module)
+    if customBlock and customBlock.ItemButton then
+        local button = customBlock.ItemButton
+        p(("item button shown=%s mouse=%s level=%s blockLevel=%s blockMouse=%s suppressed=%s"):format(
+            tostring(button:IsShown()),
+            tostring(button.IsMouseEnabled and button:IsMouseEnabled()),
+            tostring(button.GetFrameLevel and button:GetFrameLevel()),
+            tostring(customBlock.GetFrameLevel and customBlock:GetFrameLevel()),
+            tostring(customBlock.mouseClickEnabled),
+            tostring(hiddenSourceInput[button])))
+    end
+    local sourceBlock = QuestObjectiveTracker and FirstBlock(QuestObjectiveTracker)
+    if sourceBlock and sourceBlock.ItemButton then
+        local button = sourceBlock.ItemButton
+        p(("source item button shown=%s mouse=%s level=%s blockLevel=%s suppressed=%s"):format(
+            tostring(button:IsShown()),
+            tostring(button.IsMouseEnabled and button:IsMouseEnabled()),
+            tostring(button.GetFrameLevel and button:GetFrameLevel()),
+            tostring(sourceBlock.GetFrameLevel and sourceBlock:GetFrameLevel()),
+            tostring(hiddenSourceInput[button])))
+    end
+    local watched = C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or "?"    local ok, infos = pcall(module.BuildQuestWatchInfos, module)
     if not ok or type(infos) ~= "table" then
         p("BuildQuestWatchInfos failed: " .. tostring(infos))
         return
@@ -1108,7 +1205,206 @@ local function SecureQuestClickHandler(handler)
     return nil
 end
 
+-- Quest rows open Blizzard's quest log through a secure button. Calling
+-- Blizzard's click handler from addon code taints the map's quest-log layout,
+-- so the button moves over the hovered title and clicks Blizzard's own title
+-- button instead. Questie uses the same overlay pattern on Forever.
+local secureQuestButton
+local secureQuestBlock
+local SECURE_CHECK_INTERVAL = 0.1
+local secureCheckElapsed = 0
+
+MoveSecureQuestButtonAway = function(leaveBlock)
+    local block = secureQuestBlock
+    secureQuestBlock = nil
+    if leaveBlock and block and block.HeaderButton
+        and not block.HeaderButton:IsMouseOver() then
+        local onLeave = block.HeaderButton:GetScript("OnLeave")
+        if onLeave then
+            onLeave(block.HeaderButton)
+        end
+    end
+    if not secureQuestButton or InCombat() then
+        return
+    end
+    secureQuestButton:ClearAllPoints()
+    secureQuestButton:SetSize(1, 1)
+    secureQuestButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -100, -100)
+end
+
+local function BlizzardQuestDetailsButton(questID)
+    local panelShown = not QuestMapFrame or QuestMapFrame:IsShown()
+    local button = panelShown and QuestLogQuests_GetQuestButton
+        and QuestLogQuests_GetQuestButton(questID)
+    if button then
+        return button
+    end
+    for _, name in ipairs({ "QuestObjectiveTracker", "CampaignQuestObjectiveTracker" }) do
+        local tracker = _G[name]
+        local ok, block = false, nil
+        if tracker and tracker.GetExistingBlock then
+            ok, block = pcall(tracker.GetExistingBlock, tracker, questID)
+        end
+        if ok and block and block.HeaderButton then
+            return block.HeaderButton
+        end
+    end
+    return nil
+end
+
+local function SecureQuestPreClick(self, button)
+    local block = secureQuestBlock
+    self.opensQuestLog = false
+    self:SetAttribute("type", nil)
+    self:SetAttribute("clickbutton", nil)
+    if not block or InCombat() or GamepadUIEnabled()
+        or type(block.id) ~= "number" or button ~= "LeftButton" then
+        return
+    end
+    if IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown() then
+        return
+    end
+    local questID = block.id
+    self.opensQuestLog = true
+    local mapID
+    if C_QuestLog and type(C_QuestLog.GetQuestUiMapID) == "function" then
+        local ok, map = pcall(C_QuestLog.GetQuestUiMapID, questID)
+        if ok then
+            mapID = map
+        end
+    end
+    if not mapID and C_QuestLog and type(C_QuestLog.GetNextWaypoint) == "function" then
+        local ok, map = pcall(C_QuestLog.GetNextWaypoint, questID)
+        if ok then
+            mapID = map
+        end
+    end
+    if not mapID and C_Map and type(C_Map.GetBestMapForUnit) == "function" then
+        mapID = C_Map.GetBestMapForUnit("player")
+    end
+    if C_QuestLog and type(C_QuestLog.SetSelectedQuest) == "function" then
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("C_QuestLog.SetSelectedQuest", questID)
+        end
+        C_QuestLog.SetSelectedQuest(questID)
+    end
+    if mapID and C_Map and type(C_Map.OpenWorldMap) == "function" then
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("C_Map.OpenWorldMap", mapID)
+        end
+        C_Map.OpenWorldMap(mapID)
+    end
+    local details = BlizzardQuestDetailsButton(questID)
+    if details then
+        self:SetAttribute("clickbutton", details)
+        self:SetAttribute("type", "click")
+    end
+end
+
+local function SecureQuestPostClick(self, button)
+    if self.opensQuestLog then
+        return
+    end
+    local block = secureQuestBlock
+    if block and block.HeaderButton then
+        local onClick = block.HeaderButton:GetScript("OnClick")
+        if onClick then
+            onClick(block.HeaderButton, button)
+        end
+    end
+end
+
+local function SecureQuestButtonOnUpdate(_, elapsed)
+    local block = secureQuestBlock
+    if not block then
+        return
+    end
+    secureCheckElapsed = secureCheckElapsed + (elapsed or 0)
+    if secureCheckElapsed < SECURE_CHECK_INTERVAL then
+        return
+    end
+    secureCheckElapsed = 0
+    if InCombat() or not block:IsVisible()
+        or not (secureQuestButton:IsMouseOver() or block.HeaderButton:IsMouseOver()) then
+        MoveSecureQuestButtonAway(true)
+    end
+end
+
+local function AttachSecureQuestButton(block)
+    if not secureQuestButton or secureQuestBlock == block or InCombat()
+        or GamepadUIEnabled() or not block or type(block.id) ~= "number"
+        or block.zoneName or not block.HeaderButton then
+        return
+    end
+    local headerWidth = block.HeaderButton:GetWidth() or 0
+    local width = block.HeaderText and block.HeaderText:GetWidth() or 0
+    if width < 20 then
+        width = headerWidth
+    end
+    if headerWidth > 0 then
+        width = math.min(width, headerWidth)
+    end
+    local left = type(block.GetLeft) == "function" and block:GetLeft() or nil
+    local top = type(block.GetTop) == "function" and block:GetTop() or nil
+    local headerLeft = type(block.HeaderButton.GetLeft) == "function"
+        and block.HeaderButton:GetLeft() or nil
+    local headerTop = type(block.HeaderButton.GetTop) == "function"
+        and block.HeaderButton:GetTop() or nil
+    local x = left and headerLeft and (headerLeft - left) or 0
+    local y = top and headerTop and (top - headerTop) or 0
+    local headerHeight = block.HeaderButton:GetHeight()
+    if type(headerHeight) ~= "number" or headerHeight < 1 then
+        headerHeight = block.headerHeight or 18
+    end
+    secureQuestBlock = block
+    secureCheckElapsed = 0
+    secureQuestButton:ClearAllPoints()
+    secureQuestButton:SetPoint("TOPLEFT", block, "TOPLEFT", x, y)
+    secureQuestButton:SetSize(math.max(width, 1), headerHeight)
+    secureQuestButton:SetFrameStrata(block:GetFrameStrata())
+    secureQuestButton:SetFrameLevel((block.HeaderButton:GetFrameLevel() or 0) + 1)
+    secureQuestButton:Show()
+end
+
+local function EnsureSecureQuestButton()
+    if secureQuestButton then
+        return secureQuestButton
+    end
+    if type(RegisterStateDriver) ~= "function" then
+        return nil
+    end
+    local ok, button = pcall(CreateFrame, "Button", "FQPQuestLogButton",
+        UIParent, "SecureActionButtonTemplate")
+    if not ok or type(button) ~= "table" or not button.SetAttribute then
+        return nil
+    end
+    secureQuestButton = button
+    button:SetSize(1, 1)
+    button:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -100, -100)
+    button:EnableMouse(true)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:SetAttribute("useOnKeyDown", false)
+    button:SetScript("PreClick", SecureQuestPreClick)
+    button:SetScript("PostClick", SecureQuestPostClick)
+    button:SetScript("OnUpdate", SecureQuestButtonOnUpdate)
+    button:SetScript("OnLeave", function()
+        MoveSecureQuestButtonAway(true)
+    end)
+    if not pcall(RegisterStateDriver, button, "visibility", "[combat] hide; show") then
+        button:Hide()
+        secureQuestButton = nil
+        return nil
+    end
+    button:RegisterEvent("PLAYER_REGEN_DISABLED")
+    button:RegisterEvent("PLAYER_REGEN_ENABLED")
+    button:SetScript("OnEvent", function()
+        MoveSecureQuestButtonAway(true)
+    end)
+    return button
+end
+
 local function BuildTrackerMixin()
+    EnsureSecureQuestButton()
     local mixin = CreateFromMixins(QuestObjectiveTrackerMixin)
     -- Blizzard draws the quest POI icon just left of the block text. Inside a
     -- scroll frame that overhang would be clipped, so indent quest blocks enough
@@ -1357,6 +1653,19 @@ local function BuildTrackerMixin()
         if not block.EnableMouseWheel then
             return
         end
+        ClaimRegionMouse(block)
+        if block.HeaderButton and not block.fqpSecureHover then
+            block.fqpSecureHover = true
+            block.HeaderButton:HookScript("OnEnter", function()
+                AttachSecureQuestButton(block)
+            end)
+            block.HeaderButton:HookScript("OnLeave", function()
+                if secureQuestBlock == block
+                    and not (secureQuestButton and secureQuestButton:IsMouseOver()) then
+                    MoveSecureQuestButtonAway(false)
+                end
+            end)
+        end
         if not block.fqpWheel then
             block.fqpWheel = true
             block:EnableMouse(true)
@@ -1384,9 +1693,11 @@ local function BuildTrackerMixin()
         if block.GetFrameLevel then
             local base = block:GetFrameLevel() or 0
             if block.HeaderButton and block.HeaderButton.SetFrameLevel then
+                ClaimRegionMouse(block.HeaderButton)
                 block.HeaderButton:SetFrameLevel(base + 1)
             end
             for _, child in ipairs({ block.ItemButton, block.poiButton, block.zoneCollapseButton }) do
+                ClaimRegionMouse(child)
                 if child and child.SetFrameLevel then
                     child:SetFrameLevel(base + 2)
                 end
@@ -1403,6 +1714,7 @@ local function BuildTrackerMixin()
             end
         end
         for _, child in ipairs({ block.HeaderButton, block.ItemButton, block.poiButton, block.zoneCollapseButton }) do
+            ClaimRegionMouse(child)
             if child and child.EnableMouseWheel and not child.fqpWheel then
                 child.fqpWheel = true
                 child:EnableMouseWheel(true)
@@ -1487,6 +1799,10 @@ local function BuildTrackerMixin()
         end
     end
 
+    function mixin:GetContextMenuParent()
+        return self.parentContainer
+    end
+
     return mixin
 end
 
@@ -1506,11 +1822,9 @@ local function CreateModule()
         return nil
     end
     Mixin(frame, trackerMixin)
-    -- Blizzard's GetContextMenuParent asks the manager which container owns the
-    -- module. Register the standalone container so the quest context menu is
-    -- created from Blizzard's own handler instead of an addon override.
-    if ObjectiveTrackerManager.moduleToContainerMap then
-        ObjectiveTrackerManager.moduleToContainerMap[frame] = container
+    local professions = CreateProfessionsClone(container)
+    if professions then
+        container:SetProfessionsModule(professions)
     end
     frame:SetHeader(TRACKER_HEADER_QUESTS or "Quests")
     frame:EnableMouse(true)
@@ -1599,20 +1913,18 @@ local function AddTrackerModule()
         return false
     end
     module.uiOrder = (QuestObjectiveTracker and QuestObjectiveTracker.uiOrder) or 4
-    RemoveModuleSecurely(ObjectiveTrackerFrame, QuestObjectiveTracker)
-    if QuestObjectiveTracker.Hide then
-        QuestObjectiveTracker:Hide()
-    end
-    if not blizzardEventsSuspended and type(QuestObjectiveTracker.events) == "table" then
-        blizzardEventsSuspended = true
-        for i = 1, #QuestObjectiveTracker.events do
-            QuestObjectiveTracker:UnregisterEvent(QuestObjectiveTracker.events[i])
-        end
-    end
     local container = CreateStandaloneContainer()
     container:AddModule(module)
-    MoveProfessionsModule(container)
+    SetCloneEvents(container.professionsModule, true)
     container:Show()
+    -- Keep Blizzard's tracker layout intact and hide only its modules. Its
+    -- secure module container reserves the space the custom tracker overlays.
+    HideSourceFrame(ObjectiveTrackerFrame and ObjectiveTrackerFrame.Header)
+    HideSourceFrame(QuestObjectiveTracker)
+    HideSourceFrame(SourceProfessionsModule())
+    SuppressSourceInput(ObjectiveTrackerFrame and ObjectiveTrackerFrame.Header)
+    SuppressSourceInput(QuestObjectiveTracker)
+    SuppressSourceInput(SourceProfessionsModule())
     -- SetContainer only registers events on the module's first container. The
     -- standalone container is created after the module and may not be that
     -- first container, so register explicitly whenever the module is active.
@@ -1632,23 +1944,16 @@ local function RemoveTrackerModule()
     if not active or not module then
         return
     end
+    MoveSecureQuestButtonAway(true)
     if standaloneFrame then
-        RestoreProfessionsModule()
+        SetCloneEvents(standaloneFrame.professionsModule, false)
         standaloneFrame:RemoveModule(module)
         standaloneFrame:Hide()
     end
     module:Hide()
     UnregisterModuleEvents()
-    SetModuleContainerSecurely(ObjectiveTrackerManager, QuestObjectiveTracker, ObjectiveTrackerFrame)
-    if blizzardEventsSuspended and type(QuestObjectiveTracker.events) == "table" then
-        blizzardEventsSuspended = false
-        for i = 1, #QuestObjectiveTracker.events do
-            QuestObjectiveTracker:RegisterEvent(QuestObjectiveTracker.events[i])
-        end
-    end
-    if QuestObjectiveTracker.MarkDirty then
-        QuestObjectiveTracker:MarkDirty()
-    end
+    RestoreSourceInput()
+    RestoreSourceFrames()
     active = false
     pendingApply = false
     StopTicker()
@@ -1727,21 +2032,12 @@ function ns.TryRegisterQuestTracker()
         end
         return false
     end
-    if not trackerMixin then
-        trackerMixin = BuildTrackerMixin()
-    end
-    if not trackerMixin then
-        return false
-    end
-    if not module then
-        module = CreateModule()
-    end
-    if not module then
-        return false
-    end
     registered = true
     registerRetries = 0
     RegisterGamepadCallbacks()
+    -- The standalone module and its manager mapping are created only when the
+    -- beta is enabled. Creating them while the beta is off writes Blizzard's
+    -- shared tracker manager and taints the tracker layout for the session.
     ns.ApplyTrackerState()
     ns.UpdateTrackerTicker()
     ns.UpdateNearestQuestTicker()
