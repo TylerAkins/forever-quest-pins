@@ -6955,6 +6955,15 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         "the combat guard clears the secure click attributes")
     InCombatLockdown = function() return false end
 
+    QuestLogQuests_GetQuestButton = nil
+    secureOverlay.opensQuestLog = false
+    forwarded = false
+    secureOverlay.scripts.PreClick(secureOverlay, "LeftButton")
+    assert(secureOverlay.opensQuestLog == false,
+        "a click without a Blizzard title is not consumed")
+    secureOverlay.scripts.PostClick(secureOverlay, "LeftButton")
+    assert(forwarded, "a click without a Blizzard title reaches the block fallback")
+
     local wheelBlock = fakeFrame("Frame", nil, ourModule)
     wheelBlock.HeaderButton = fakeFrame("Button", nil, wheelBlock)
     wheelBlock.ItemButton = fakeFrame("Button", nil, wheelBlock)

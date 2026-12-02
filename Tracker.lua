@@ -1265,7 +1265,6 @@ local function SecureQuestPreClick(self, button)
         return
     end
     local questID = block.id
-    self.opensQuestLog = true
     local mapID
     if C_QuestLog and type(C_QuestLog.GetQuestUiMapID) == "function" then
         local ok, map = pcall(C_QuestLog.GetQuestUiMapID, questID)
@@ -1296,6 +1295,7 @@ local function SecureQuestPreClick(self, button)
     end
     local details = BlizzardQuestDetailsButton(questID)
     if details then
+        self.opensQuestLog = true
         self:SetAttribute("clickbutton", details)
         self:SetAttribute("type", "click")
     end
@@ -1660,10 +1660,19 @@ local function BuildTrackerMixin()
                 AttachSecureQuestButton(block)
             end)
             block.HeaderButton:HookScript("OnLeave", function()
-                if secureQuestBlock == block
-                    and not (secureQuestButton and secureQuestButton:IsMouseOver()) then
-                    MoveSecureQuestButtonAway(false)
+                if secureQuestBlock ~= block then
+                    return
                 end
+                if secureQuestButton and secureQuestButton:IsMouseOver() then
+                    -- The overlay took the mouse. Re-open the header hover so
+                    -- QuestLinks and the tooltip keep the same block.
+                    local onEnter = block.HeaderButton:GetScript("OnEnter")
+                    if onEnter then
+                        onEnter(block.HeaderButton)
+                    end
+                    return
+                end
+                MoveSecureQuestButtonAway(false)
             end)
         end
         if not block.fqpWheel then
