@@ -1674,6 +1674,16 @@ local function BuildTrackerMixin()
         end
         self:UpdateScrollContentSize()
         QuestObjectiveTrackerMixin.LayoutContents(self)
+        -- Blizzard turns a quest icon's mouse off on its own updates, and only a layout turns it back on
+        for _, byTemplate in pairs(self.usedBlocks or {}) do
+            if type(byTemplate) == "table" then
+                for _, block in pairs(byTemplate) do
+                    if block.poiButton then
+                        ClaimRegionMouse(block.poiButton)
+                    end
+                end
+            end
+        end
         self:UpdateScrollViewport()
     end
 
