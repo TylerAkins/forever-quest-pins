@@ -3110,6 +3110,8 @@ local function setupPinRendering()
             SetFrameStrata = function(self, strata) self.strata = strata end, SetAlpha = function() end,
             Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end,
             IsShown = function(self) return self.shown == true end,
+            SetAllPoints = function(self, target) self.allPoints = target end,
+            SetClipsChildren = function(self, clips) self.clipsChildren = clips end,
             ClearAllPoints = function() end,
             SetPoint = function(self, ...) self.point = { ... } end, GetParent = function(self) return self.parent end,
             GetFrameLevel = function(self) return self.frameLevel or 1 end, GetFrameStrata = function() return "LOW" end,
@@ -3121,6 +3123,7 @@ local function setupPinRendering()
     UIParent = frame()
     UIParent.GetEffectiveScale = function() return 1 end
     cloudFrames = {}
+    pinLayer = nil
     mapCanvas = canvas
     local map = frame()
     map.GetCanvas = function() return canvas end
@@ -3128,11 +3131,14 @@ local function setupPinRendering()
     map.IsShown = function() return true end
     map.ScrollContainer = {}
     WorldMapFrame = map
-    CreateFrame = function(frameType, _, parent)
+    CreateFrame = function(frameType, name, parent)
         local created = frame()
+        created.name = name
         created.parent = parent
         if frameType == "Frame" and not parent then
             mapWatch = created
+        elseif name == "ForeverQuestPinsMapPinLayer" then
+            pinLayer = created
         elseif parent == UIParent then
             cloudFrames[#cloudFrames + 1] = created
         elseif parent then
@@ -3228,6 +3234,7 @@ cases["map_pins_runtime.combat_defers_map_work"] = function()
     setupPinRendering()
     local combat = true
     InCombatLockdown = function() return combat end
+    local originalIsShown = WorldMapFrame.IsShown
     local originalGetMapID = WorldMapFrame.GetMapID
     local originalGetCanvas = WorldMapFrame.GetCanvas
     local originalGetWidth = mapCanvas.GetWidth
@@ -3240,6 +3247,7 @@ cases["map_pins_runtime.combat_defers_map_work"] = function()
             return original(...)
         end
     end
+    WorldMapFrame.IsShown = refuseInCombat("IsShown", originalIsShown)
     WorldMapFrame.GetMapID = refuseInCombat("GetMapID", originalGetMapID)
     WorldMapFrame.GetCanvas = refuseInCombat("GetCanvas", originalGetCanvas)
     WorldMapFrame.GetCanvasScale = refuseInCombat("GetCanvasScale", function() return 1 end)
@@ -3493,8 +3501,8 @@ cases["map_pins_runtime.pins_never_use_blizzard_pin_pool"] = function()
     InputUtil = { IsGamepadUIEnabled = function() return false end }
     ns.MapPins:Refresh("mouse-test")
     assert(acquireCalls == 0, "ordinary map pins must stay out of Blizzard's pin pool")
-    assert(pin and pin.parent == mapCanvas,
-        "pins must be ordinary frames parented to the map canvas")
+    assert(pin and pin.parent == pinLayer and pinLayer.parent == UIParent,
+        "pins must live on an addon layer, never on the map canvas")
     assert(pin.scripts.OnClick == ForeverQuestPinsMapPinMixin.OnClick,
         "ordinary pins must keep the addon's click handler")
 

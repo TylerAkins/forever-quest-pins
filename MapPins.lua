@@ -69,6 +69,9 @@ local ReprojectStitchedPins
 local shiftClickArmed = false
 local canvasCache
 local canvasCacheName
+local pinLayer
+local pinLayerCanvas
+local pinLayerScale
 local lastStatus = {
     viewedMap = nil,
     count = 0,
@@ -94,17 +97,6 @@ end
 local function IsGamepadCursorVisible()
     return IsGamepadUIEnabled() and SoftCursor and SoftCursor.IsShown and SoftCursor:IsShown() or false
 end
-
-local BLIZZARD_PIN_TEMPLATES = {
-    "GroupMembersPinTemplate",
-    "WorldMapUnitPinTemplate",
-    "QuestPinTemplate",
-    "AreaPOIPinTemplate",
-    "DungeonEntrancePinTemplate",
-    "FlightPointPinTemplate",
-    "WaypointLocationPinTemplate",
-    "MapHighlightPinTemplate",
-}
 
 local function Norm(x, y)
     if not x or not y then
@@ -136,31 +128,6 @@ local function AcceptCanvas(frame, name)
         canvasCacheName = name
     end
     return frame
-end
-
--- Same parent Blizzard uses for the player arrow / quest pins. Never the
--- ScrollContainer viewport: that is window-pixel space and drifts on resize.
-local function CanvasFromBlizzardPins()
-    if not (WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate) then
-        return nil
-    end
-    for i = 1, #BLIZZARD_PIN_TEMPLATES do
-        local template = BLIZZARD_PIN_TEMPLATES[i]
-        local found
-        local ok = pcall(function()
-            for pin in WorldMapFrame:EnumeratePinsByTemplate(template) do
-                local parent = pin and pin.GetParent and pin:GetParent()
-                if parent then
-                    found = parent
-                    break
-                end
-            end
-        end)
-        if ok and found then
-            return AcceptCanvas(found, "blizzard:" .. template)
-        end
-    end
-    return nil
 end
 
 local function IsUsableCanvas(frame)
@@ -207,10 +174,6 @@ local function GetCanvas()
             end
         end
     end
-    local blizzard = CanvasFromBlizzardPins()
-    if blizzard and IsUsableCanvas(blizzard) then
-        return blizzard
-    end
     if IsUsableCanvas(WorldMapDetailFrame) then
         return AcceptCanvas(WorldMapDetailFrame, "WorldMapDetailFrame")
     end
@@ -218,6 +181,57 @@ local function GetCanvas()
         return AcceptCanvas(WorldMapButton, "WorldMapButton")
     end
     return nil
+end
+
+-- Addon frames must not be children of the map canvas. Adding them changes the
+-- canvas child list from addon code, which taints Blizzard's pin placement and
+-- blocks its protected calls in combat. Mirror the canvas on a UIParent child
+-- and parent our pins there instead.
+local function GetPinLayer(canvas)
+    if not canvas then
+        if pinLayer then
+            pinLayer:Hide()
+        end
+        return nil
+    end
+    if not pinLayer then
+        pinLayer = CreateFrame("Frame", "ForeverQuestPinsMapPinLayer", UIParent)
+        pinLayer:EnableMouse(false)
+        if pinLayer.SetClipsChildren then
+            pinLayer:SetClipsChildren(true)
+        end
+    end
+    local scale = 1
+    if canvas.GetEffectiveScale and UIParent.GetEffectiveScale then
+        local canvasScale = canvas:GetEffectiveScale()
+        local uiScale = UIParent:GetEffectiveScale()
+        if canvasScale and uiScale and uiScale > 0 then
+            scale = canvasScale / uiScale
+        end
+    end
+    if pinLayerScale ~= scale then
+        pinLayerScale = scale
+        pinLayer:SetScale(scale)
+    end
+    if pinLayerCanvas ~= canvas then
+        pinLayerCanvas = canvas
+        pinLayer:ClearAllPoints()
+        pinLayer:SetAllPoints(canvas)
+        if pinLayer.SetFrameStrata then
+            pinLayer:SetFrameStrata("FULLSCREEN_DIALOG")
+        end
+        if pinLayer.SetFrameLevel then
+            pinLayer:SetFrameLevel(1)
+        end
+    end
+    pinLayer:Show()
+    return pinLayer
+end
+
+local function HidePinLayer()
+    if pinLayer then
+        pinLayer:Hide()
+    end
 end
 
 function ns.GetViewedMapID()
@@ -1346,23 +1360,33 @@ local function RaisePin(pin, parent)
 end
 
 local function ApplyPinPoint(pin, parent)
+    if pin.GetParent and pin:GetParent() == pinLayer then
+        parent = pinLayerCanvas
+    end
     parent = parent or pin:GetParent() or GetCanvas()
+    if parent == pinLayer then
+        parent = pinLayerCanvas
+    end
     local ox, oy = CanvasOffsets(parent, pin.nx, pin.ny)
     if not ox then
         return false
     end
-    if parent and pin.GetParent and pin:GetParent() ~= parent then
-        pin:SetParent(parent)
+    local layer = GetPinLayer(parent) or parent
+    if pin.GetParent and pin:GetParent() ~= layer then
+        pin:SetParent(layer)
     end
     -- Match MapCanvas ApplyPinPosition: pin scale counters canvas zoom so the
     -- bang stays PIN_SIZE on screen in both windowed and maximized layouts.
     local canvasScale = GetCanvasScale(parent)
     local pinSize = GetPinSize(pin)
-    if pin.placedParent == parent and pin.placedX == ox and pin.placedY == oy
+    if pin.placedParent == parent and pin.placedLayer == layer
+        and pin.placedX == ox and pin.placedY == oy
         and pin.placedScale == canvasScale and pin.placedSize == pinSize then
         return true
     end
-    pin.placedParent, pin.placedX, pin.placedY, pin.placedScale, pin.placedSize = parent, ox, oy, canvasScale, pinSize
+    pin.placedParent, pin.placedLayer = parent, layer
+    pin.placedX, pin.placedY = ox, oy
+    pin.placedScale, pin.placedSize = canvasScale, pinSize
     if pin.SetIgnoreParentScale then
         pin:SetIgnoreParentScale(false)
     end
@@ -1372,11 +1396,11 @@ local function ApplyPinPoint(pin, parent)
     if not pinScale or pinScale == 0 then
         pinScale = 1
     end
-    RaisePin(pin, parent)
+    RaisePin(pin, layer)
     pin:SetAlpha(1)
     pin:Show()
     pin:ClearAllPoints()
-    pin:SetPoint("CENTER", parent, "TOPLEFT", ox / pinScale, oy / pinScale)
+    pin:SetPoint("CENTER", layer, "TOPLEFT", ox / pinScale, oy / pinScale)
     pinMoves = pinMoves + 1
     return true
 end
@@ -1417,12 +1441,14 @@ ReprojectStitchedPins = function(mapID)
 end
 
 local function AcquirePin(parent)
-    -- Never call WorldMapFrame:AcquirePin. It writes our template into the
-    -- canvas pin pools, which is shared Blizzard state. Ordinary canvas
-    -- children behave the same for our pins and leave the pools alone.
+    -- Never call WorldMapFrame:AcquirePin or parent our frames to the canvas.
+    -- Both paths write shared Blizzard state from addon code, which taints the
+    -- canvas pin placement. Our frames live on the addon layer instead.
+    local canvas = parent or GetCanvas()
+    local layer = GetPinLayer(canvas) or canvas
     local pin = table.remove(pool)
     if not pin then
-        pin = CreateFrame("Button", nil, parent)
+        pin = CreateFrame("Button", nil, layer)
         pin:RegisterForClicks("LeftButtonUp")
         if pin.EnableMouse then
             pin:EnableMouse(true)
@@ -1435,19 +1461,20 @@ local function AcquirePin(parent)
     if not pin._fqpGetCenter then
         pin._fqpGetCenter = pin.GetCenter
     end
-    pin:SetParent(parent)
+    pin:SetParent(layer)
     if pin.EnableMouse then
         pin:EnableMouse(true)
         pin:SetMouseClickEnabled(PinClicksEnabled())
     end
     pin.placedParent = nil
+    pin.placedLayer = nil
     if pin.SetIgnoreParentScale then
         pin:SetIgnoreParentScale(false)
     end
     pin:SetScale(1)
     local pinSize = GetPinSize()
     pin:SetSize(pinSize, pinSize)
-    RaisePin(pin, parent)
+    RaisePin(pin, layer)
     return pin
 end
 
@@ -2224,11 +2251,11 @@ end
 -- quest log layout, the scroll container scale/scroll fields, and
 -- wasShowingQuestLog all come out written by ForeverQuestPins. The map reads
 -- them again when it places its pins, and in combat the protected pin calls
--- are then refused. Watch the frame from our own OnUpdate instead.
+-- are then refused. Watch the frame from our own OnUpdate instead, and skip
+-- every map call during combat. Even reading the frame's shown state there
+-- taints the map's pin placement; the post-combat poll picks up any change.
 local mapWatch = CreateFrame("Frame")
 local mapOpen = false
-local pendingMapOpen = false
-local pendingMapClose = false
 local lastStitchedObserved
 local lastViewedMapID
 local lastCanvasScale
@@ -2320,8 +2347,6 @@ end
 local function OnMapOpen()
     TaintNote("MapPins open")
     mapOpen = true
-    pendingMapOpen = false
-    pendingMapClose = false
     lastStitchedObserved = IsOpenMapStitched()
     lastViewedMapID = ns.GetViewedMapID()
     lastCanvasScale = CurrentCanvasScale()
@@ -2339,8 +2364,6 @@ end
 local function OnMapClose()
     TaintNote("MapPins close")
     mapOpen = false
-    pendingMapOpen = false
-    pendingMapClose = false
     lastStitchedObserved = nil
     lastViewedMapID = nil
     lastCanvasScale = nil
@@ -2356,10 +2379,13 @@ local function OnMapClose()
     InvalidateCanvas()
     MapPins:CancelPendingRefresh()
     MapPins:Clear()
+    HidePinLayer()
 end
 
 mapWatch:SetScript("OnUpdate", function(_, elapsed)
-    local inCombat = InCombatLockdown and InCombatLockdown() or false
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     pollAccum = pollAccum + elapsed
     if pollAccum >= POLL_GAP then
         pollAccum = 0
@@ -2367,33 +2393,12 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
             and WorldMapFrame:IsShown() or false
         if shown ~= mapOpen then
             mapOpen = shown
-            if inCombat then
-                -- Calling map methods in combat taints the map's own pin
-                -- placement and blocks its protected SetPassThroughButtons.
-                -- Wait for regen before touching the map.
-                if shown then
-                    pendingMapOpen = true
-                    pendingMapClose = false
-                else
-                    pendingMapClose = true
-                    pendingMapOpen = false
-                end
-            elseif shown then
+            if shown then
                 OnMapOpen()
             else
                 OnMapClose()
             end
         end
-    end
-    if inCombat then
-        return
-    end
-    if pendingMapOpen then
-        pendingMapOpen = false
-        OnMapOpen()
-    elseif pendingMapClose then
-        pendingMapClose = false
-        OnMapClose()
     end
     if not mapOpen then
         return
