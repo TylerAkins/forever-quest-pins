@@ -6988,6 +6988,12 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
     AssertMovedAway()
     ourModule.ScrollFrame.range = 0
     secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    secureBlock.HeaderButton.mouseOver = true
+    ourModule:LayoutContents()
+    assert(secureOverlay.points[1].x ~= -100,
+        "a layout under the mouse keeps the overlay on the hovered header")
+    secureBlock.HeaderButton.mouseOver = false
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
 
     QuestLogQuests_GetQuestButton = nil
     secureOverlay.opensQuestLog = false

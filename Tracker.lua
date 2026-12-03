@@ -1406,6 +1406,15 @@ local function AttachSecureQuestButton(block)
     secureQuestButton:Show()
 end
 
+local function RefreshSecureQuestButton()
+    local hovered = secureQuestBlock
+    MoveSecureQuestButtonAway(false)
+    if hovered and hovered.HeaderButton
+        and (hovered.HeaderButton:IsMouseOver() or (secureQuestButton and secureQuestButton:IsMouseOver())) then
+        AttachSecureQuestButton(hovered)
+    end
+end
+
 local function EnsureSecureQuestButton()
     if secureQuestButton then
         return secureQuestButton
@@ -1665,7 +1674,6 @@ local function BuildTrackerMixin()
     end
 
     function mixin:LayoutContents()
-        MoveSecureQuestButtonAway(false)
         if self.Header and self.Header.SetWidth then
             local width = self:GetWidth() or 0
             if width > 1 then
@@ -1685,6 +1693,7 @@ local function BuildTrackerMixin()
             end
         end
         self:UpdateScrollViewport()
+        RefreshSecureQuestButton()
     end
 
     function mixin:Scroll(delta)
@@ -1698,7 +1707,7 @@ local function BuildTrackerMixin()
         end
         local offset = scroll:GetVerticalScroll() or 0
         scroll:SetVerticalScroll(math.max(0, math.min(range, offset - delta * SCROLL_STEP)))
-        MoveSecureQuestButtonAway(false)
+        RefreshSecureQuestButton()
     end
 
     function mixin:EnableBlockWheel(block)
