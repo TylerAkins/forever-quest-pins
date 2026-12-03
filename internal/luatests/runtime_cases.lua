@@ -6982,6 +6982,13 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         "the combat guard clears the secure click attributes")
     InCombatLockdown = function() return false end
 
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+    ourModule.ScrollFrame.range = 200
+    ourModule:Scroll(1)
+    AssertMovedAway()
+    ourModule.ScrollFrame.range = 0
+    secureBlock.HeaderButton.scripts.OnEnter(secureBlock.HeaderButton)
+
     QuestLogQuests_GetQuestButton = nil
     secureOverlay.opensQuestLog = false
     forwarded = false

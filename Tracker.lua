@@ -1665,6 +1665,7 @@ local function BuildTrackerMixin()
     end
 
     function mixin:LayoutContents()
+        MoveSecureQuestButtonAway(false)
         if self.Header and self.Header.SetWidth then
             local width = self:GetWidth() or 0
             if width > 1 then
@@ -1687,6 +1688,7 @@ local function BuildTrackerMixin()
         end
         local offset = scroll:GetVerticalScroll() or 0
         scroll:SetVerticalScroll(math.max(0, math.min(range, offset - delta * SCROLL_STEP)))
+        MoveSecureQuestButtonAway(false)
     end
 
     function mixin:EnableBlockWheel(block)
