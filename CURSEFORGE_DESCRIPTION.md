@@ -17,7 +17,6 @@ It adds quest-start markers to the world map, quest icons to NPC nameplates, and
 - Lists quests you can accept and quests ready to turn in on NPC tooltips.
 - Adds a draggable minimap button that opens Quest Finder and addon settings.
 - Adds **Quest Finder** with tabs for breadcrumbs, available zone quests, and dungeon quests with their pre-quest chains. It shows per-zone Loremaster progress, filters by search text, and sets Blizzard map pins from any zone. Right-click a quest row to open its Wowhead Forever URL.
-- Adds an optional beta quest tracker layout with zone groups, sort and filter menus, and mouse-wheel scrolling. It follows Blizzard's tracker position and height in Edit Mode. Off by default.
 - Tracks a quest start with Blizzard map pins or TomTom when you click a marker.
 - Groups nearby spawn points into one marker. Hover to see the count and every location.
 - Hides a marker for the current character with Shift-click. Restore it in settings or with `/fqp unhide`.
@@ -37,7 +36,6 @@ Install **QuestieDB** and **Forever Quest Pins** from CurseForge and choose the 
 | `/fqp on` / `/fqp off` | Toggle quest-start markers |
 | `/fqp nameplates` | Toggle nameplate icons |
 | `/fqp npctooltip` | Toggle NPC quest lines |
-| `/fqp nearest` | Select the closest tracked quest once (uses the beta tracker's active filter) |
 | `/fqp finderreset` | Center Quest Finder if it was moved off screen |
 | `/fqp chatlinks` | Toggle clickable Questie chat links |
 | `/fqp books` | Toggle collectible book quest markers |
@@ -51,7 +49,7 @@ Install **QuestieDB** and **Forever Quest Pins** from CurseForge and choose the 
 ## Notes
 
 - Forever only (Interface 16001). Not for Retail, Classic Era, or Cataclysm Classic.
-- This is not a quest-log replacement. Blizzard's tracker, objectives, and turn-in map pins stay in place. The optional beta layout is off by default and is unavailable while gamepad UI is active.
+- This is not a quest-log replacement. Blizzard's tracker, objectives, and turn-in map pins stay in place.
 - Quest data comes from QuestieDB. Missing markers are usually missing data, not a setting.
 - Reputation requirements are not in the addon database, so they do not hide markers.
 - Auto-accept and auto-turn-in are off by default.

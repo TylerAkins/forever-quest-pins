@@ -2,6 +2,13 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.4.0 - 2026-12-03
+
+- Remove the optional beta quest tracker. It replaced Blizzard's tracker with FQP frames, was visually different from Blizzard's tracker, and moved when zones expanded or collapsed. Blizzard's original tracker is used again.
+- Remove the beta tracker settings, sort and filter controls, collapse state, and Spoken tracker bridge.
+- Keep map pins, map pin filters, nameplate icons, NPC tooltips, waypoints, Quest Finder, auto-quests, breadcrumbs, keybinds, and chat quest links.
+- Keep Hide quest tracker in combat for Blizzard's tracker.
+
 ## 1.3.5 - 2026-12-02
 
 - Fix beta tracker quest icons not responding to clicks until the list was relayouted, such as by expanding or collapsing a zone.

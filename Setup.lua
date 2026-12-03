@@ -30,10 +30,6 @@ local pages = {
         { "highlightNewQuests", L["Show tint for quests new in WoW Forever"] },
         { "sparkleQuestItems", L["Show quest item sparkles"] },
     } },
-    { title = L["Quest tracker"], tracker = true, options = {
-        { "enhanceQuestTracker", L["Enhance quest tracker"] .. " (BETA)" },
-        { "selectNearestQuest", L["Select nearest quest"] },
-    } },
     { title = L["Quest automation"], options = {
         { "autoAccept", L["Auto-accept quests"] },
         { "autoAcceptRangeEnabled", L["Limit auto-accept quest level"] },
@@ -203,12 +199,7 @@ local function CreateSetup()
         end
         for key, value in pairs(panel.pending) do
             if value ~= panel.original[key] then
-                local gamepad = InputUtil
-                    and type(InputUtil.IsGamepadUIEnabled) == "function"
-                    and InputUtil.IsGamepadUIEnabled()
-                if not (gamepad and (key == "enhanceQuestTracker" or key == "selectNearestQuest")) then
-                    ns.SetOption(key, value)
-                end
+                ns.SetOption(key, value)
             end
         end
         Complete()

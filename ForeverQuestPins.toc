@@ -13,7 +13,7 @@
 ## SavedVariablesPerCharacter: ForeverQuestPinsCharDB, ForeverQuestPinsCharacterSettings
 ## IconTexture: Interface\GossipFrame\AvailableQuestIcon
 ## Dependencies: QuestieDB
-## OptionalDeps: TomTom, Spoken, Spoken_Quests
+## OptionalDeps: TomTom
 ## DefaultState: enabled
 
 Localization.lua
@@ -45,9 +45,6 @@ MapPins.lua
 AutoQuests.lua
 QuestLinks.lua
 ChatQuestLinks.lua
-TrackerData.lua
-Tracker.lua
 MinimapButton.lua
 QuestFinder.lua
 Core.lua
-SpokenTracker.lua

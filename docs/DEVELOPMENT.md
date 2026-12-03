@@ -24,8 +24,6 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Breadcrumbs.lua` | Skipped-breadcrumb detection, warning dialog, and quest actions |
 | `QuestLinks.lua` | Copy Wowhead URL menu entry for tracked quest blocks |
 | `ChatQuestLinks.lua` | Turns Questie's plain-text chat links into clickable quest links |
-| `TrackerData.lua` | Quest-log zone headers, current-zone chain, distance, and the tracker sort/filter view |
-| `Tracker.lua` | Optional beta quest module inside Blizzard's tracker, zone headers, scroll viewport, and gamepad fallback |
 | `MinimapButton.lua` | Draggable minimap button that opens Quest Finder and settings |
 | `QuestFinder.lua` | Quest Finder window for breadcrumbs, available quests, and dungeon chains |
 | `Localization.lua` | English source keys and translation tables for supported client locales |
@@ -192,9 +190,9 @@ License on CurseForge: **GPL-3.0-or-later**. Credit QuestieDB for the quest data
 
 Normal map pins call `SetAtlas("QuestNormal", false)` at a fixed 24px size. Special pins use the same atlas with desaturation and a vertex tint: red-orange for dungeon/raid, `RAID_CLASS_COLORS` / `C_ClassColor` for class-only stacks, copper `(1.00, 0.65, 0.20)` for profession-only stacks, and blue for repeatable-only stacks. Pins whose quests are all library book pickups use `Media/QuestBook.tga` with a subtle black drop shadow when the **Show book icon for book quest pins** option is on; a stack mixed with a normal quest keeps the normal marker. Rogue class pins also draw a near-black tinted `QuestNormal` on the ARTWORK fill layer, offset 1px down-right, so class yellow does not look like a normal start. Priority is instance, class, profession, book, repeatable, then normal; mixed stacks stay yellow, and a repeatable quest in a multi-quest stack adds `(Repeatable)` to its tooltip line. Instance classification asks `C_QuestLog.GetQuestTagInfo`, falls back to the checked-in tag corrections, then to the static `isInstanceQuest` flag. Bundled yellow, blue, and red-orange TGAs remain as fallbacks, followed by `QuestDaily` for repeatable pins. Do not bind `Interface\GossipFrame\AvailableQuestIcon` on the map: on Forever that path can succeed with no pixels and hide working art.
 
-Addon map pins are ordinary buttons parented to the map canvas and never enter Blizzard's MapCanvas pin pools. Calling `WorldMapFrame:AcquirePin` from addon code adds our template to the canvas `pinPools` table, which is shared Blizzard state that addon code should not write. Keep pin creation on our frames and add a regression case that fails if `AcquirePin` is called.
+Addon map pins live on `ForeverQuestPinsMapPinLayer`, an addon frame parented to `UIParent` and anchored over the map canvas. They never enter Blizzard's MapCanvas pin pools, and they are never children of the canvas. Calling `WorldMapFrame:AcquirePin` from addon code adds our template to the canvas `pinPools` table, while parenting our frames to the canvas changes its child list. Both are shared Blizzard state that addon code should not write, and either can taint Blizzard's pin placement in combat. Keep pin creation on our layer and add regression cases that fail if `AcquirePin` is called or a pin is parented to the canvas.
 
-Never post-hook `WorldMapFrame`. A `hooksecurefunc` post-hook runs inside Blizzard's map execution, so the rest of that execution inherits the addon's taint. In 1.1.1 the `Show`, `Hide`, `OnMapChanged`, `OnCanvasScaleChanged`, and `SynchronizeDisplayState` hooks made `SetDisplayState` write the quest log list and scroll container fields after `ShowUIPanel` as ForeverQuestPins. The next map opened in combat read those fields while placing its pins, and the client refused `SetPassThroughButtons` and `SetPropagateMouseClicks` with this addon named. Open, close, map changes, and canvas scale changes are watched from `mapWatch`'s `OnUpdate`, which runs in the addon's own execution. The watch skips map calls during combat and replays a pending open or close after combat, so opening the map in combat cannot taint Blizzard's pin placement.
+Never post-hook `WorldMapFrame`. A `hooksecurefunc` post-hook runs inside Blizzard's map execution, so the rest of that execution inherits the addon's taint. In 1.1.1 the `Show`, `Hide`, `OnMapChanged`, `OnCanvasScaleChanged`, and `SynchronizeDisplayState` hooks made `SetDisplayState` write the quest log list and scroll container fields after `ShowUIPanel` as ForeverQuestPins. The next map opened in combat read those fields while placing its pins, and the client refused `SetPassThroughButtons` and `SetPropagateMouseClicks` with this addon named. Open, close, map changes, and canvas scale changes are watched from `mapWatch`'s `OnUpdate`, which runs in the addon's own execution. The watch returns before calling any map method during combat, including `IsShown`, because reading the map there taints Blizzard's pin placement just like writing it. The first post-combat poll notices an open or close, so opening the map in combat cannot taint Blizzard's pin placement.
 
 ## Blizzard map and quest-log calls
 
@@ -207,15 +205,15 @@ Do not call these from addon code. They write Blizzard's map, quest log, or trac
 
 Use the client's own entry points instead: `C_Map.OpenWorldMap`, `C_QuestLog.SetSelectedQuest`, `HideUIPanel(WorldMapFrame)` with `UISpecialFrames`, and `ObjectiveTrackerFrame:Show`, `Hide`, or `SetAlpha`. Open the quest log only out of combat.
 
-Super-track and user-waypoint writes go through `ns.SecureCall` or `ns.TrySecureCall` in `SecureCalls.lua`, so the write runs in secure execution when the client provides it. `Waypoints.lua` and `Tracker.lua` use that path and add a TaintWatch note around each write. A refused secure write reports failure and does not fall back to an addon-execution write.
+Super-track and user-waypoint writes go through `ns.SecureCall` or `ns.TrySecureCall` in `SecureCalls.lua`, so the write runs in secure execution when the client provides it. `Waypoints.lua` uses that path and adds a TaintWatch note around each write. A refused secure write reports failure and does not fall back to an addon-execution write.
 
 Call `ns.TaintWatch:Note(label, detail)` before every other Blizzard call that can write map, quest-log, tracker, or unit-frame state. The notes become the timeline in the capture report.
 
-The pin filters live in Blizzard's world map tracking menu (`MENU_WORLD_MAP_TRACKING`). Register the menu callback from `ns.TryRegisterWorldMapDropdown` after `Blizzard_WorldMap` loads; the map rebuilds that menu from `OnShow`. The addon no longer draws a second filter button or list over the map. If a future client reports a blocked map action, compare the map-open stack with this callback before changing the menu registration.
+The pin filters live in Blizzard's world map tracking menu (`MENU_WORLD_MAP_TRACKING`). Register the menu callback from `ns.TryRegisterWorldMapDropdown` after `Blizzard_WorldMap` loads; the map rebuilds that menu from `OnShow`. The callback runs during that rebuild, inside Blizzard's map execution, so `ns.SecureDelegate` wraps it to keep the menu build out of addon execution. `QuestLinks.lua` uses the same wrapper for the objective tracker menu. The addon no longer draws a second filter button or list over the map.
 
 `/fqp taint` scans the map, quest log, tracker, and target frames with `issecurevariable` and names the addon that last wrote each tainted field. Run it before `/reload` after a block and check that no map field is tainted. The scan also reports the fields Blizzard writes just before its protected calls: map scroll state, pin pools, quest blob pin state, quest details, tracker layout, and managed frame containers.
 
-Capture is opt-in. `/fqp taint capture on` records the action timeline and polls the watched fields without installing hooks, so it cannot add map or unit taint. Run it, reproduce the block, then run `/fqp taint`. The report lists the tainted fields, the addon that wrote them, the actions before each capture, and the session timeline. Capture stays on until `/reload` or `/fqp taint capture off`. The same scan runs on `ADDON_ACTION_FORBIDDEN`, so enable capture before reproducing the raid-marker failure.
+Capture is opt-in. `/fqp taint capture on` records the action timeline and polls the watched fields without installing hooks, so it cannot add map or unit taint. Run it, reproduce the block, then run `/fqp taint`. The report lists the tainted fields, the addon that wrote them, the actions before each capture, and the session timeline. Capture stays on until `/reload` or `/fqp taint capture off`. The same scan runs on `ADDON_ACTION_FORBIDDEN`, so enable capture before reproducing the raid-marker failure. The automatic scan waits for combat and other restricted actions to end, since reading the map during them can add taint.
 
 `/fqp taint capture hooks` also installs post-hooks to capture the writer stack. Those hooks run inside Blizzard's execution, so the rest of that execution inherits the addon's taint. The map, quest log, and unit-frame fields can then be reported as tainted by this addon when the hook is the actual writer. Use hook mode only for fields that cannot be checked any other way, and do not use a hook-mode scan to diagnose the map or marker errors. Hook callbacks stay installed until `/reload`, even after `/fqp taint capture off`.
 
@@ -275,8 +273,7 @@ provider setting. Stacked start markers select their first quest.
 Forever's menu does not supply quest context, so secure post-hooks on the tracker
 header enter/leave methods identify the hovered block. The menu action captures
 its quest ID before the block can be recycled. This supports mouse right-clicks
-on Blizzard's quest titles and on the beta module's quest titles; gamepad menus
-without a hovered header are unchanged.
+on Blizzard's quest titles; gamepad menus without a hovered header are unchanged.
 
 The menu tag, hover methods, owner, and popup edit box contract were checked
 against the [Forever Blizzard UI source at 734f065](https://github.com/Gethe/wow-ui-source/tree/734f065329cff4992835b01a84f210a297db91b6),
@@ -289,160 +286,6 @@ In game, right-click two different tracked quest titles and copy each URL. Confi
 the Forever quest IDs, existing tracking/details/share/abandon actions, Escape
 closing the copy dialog, and behavior after `/reload`. Combat and taint behavior
 require client verification.
-
-## Quest tracker beta
-
-`Tracker.lua` creates a standalone frame, `FQPStandaloneTracker`, parented to
-`UIParent` and anchored over Blizzard's tracker. It uses `ObjectiveTrackerModuleTemplate`
-for the custom quest module and a second clone module built from
-`ProfessionsRecipeTrackerMixin`, so quests and professions share one tracker panel.
-Blizzard's `ObjectiveTrackerFrame`, `QuestObjectiveTracker`, and
-`ProfessionsRecipeTracker` stay in place. Their header and modules are hidden with
-alpha 0, so Blizzard's own layout keeps writing `topModulePadding` and module state
-securely. The standalone tracker covers the hidden quest and professions area and
-ends at the hidden professions module, or the quest module when professions is
-empty. Disabling the option restores the alphas and input and hides the standalone
-frame. The addon never removes or moves Blizzard tracker modules.
-
-A tracker-hiding addon can park the whole source frame instead of leaving it at
-alpha 0. FlareUI sets `ObjectiveTrackerFrame` to scale 0.001 with alpha 0. The beta
-treats a source scale below `PARKED_SCALE_LIMIT` (0.01) as parked: it copies neither
-that scale nor its alpha. It anchors to the last rectangle the standalone tracker
-had while the source was visible (`lastSourceRect`), and falls back to the top-right
-corner with the source width when no rectangle has been recorded yet.
-
-The standalone frame follows Edit Mode through top anchors to the source tracker and
-a bottom anchor to the hidden professions or quest module, plus a height poll. While
-the source is parked, the last-rectangle placement replaces those anchors, so the
-tracker keeps its on-screen position and size instead of collapsing with the source.
-The custom modules use the source tracker's available height, which is the tracker
-height minus `topModulePadding`, so an empty or collapsed stock module does not cap
-the custom list. It has no separate drag handler, so moving it outside Edit Mode does
-nothing. Hidden source modules and header also stop taking mouse input, so clicks and
-camera drags pass through the uncovered tracker column. The hidden Blizzard quest
-and professions modules still update to reserve their layout space, so quest and
-professions processing runs twice while the beta is on.
-
-`Tracker.lua` is a beta feature and `enhanceQuestTracker` defaults off. A new
-`_trackerBetaSeenV2` marker forces the option off once for installs that had the
-retired beta enabled, then respects later choices. The settings section, setup
-guide, and tracker right-click menu label it **BETA**. The menu is attached only
-to our module header; Blizzard's header is not hooked while the beta is off, so
-the stock tracker stays untouched. Enable the beta from settings or the setup
-guide.
-
-`TrackerData.lua` annotates each watched quest with its native quest-log header,
-current-zone match, instance flag, level, title, and distance. Zone groups put the
-current zone first, then sort and filter the view. Combat reuses the cached
-annotations; a quest first seen in combat goes under **Other** until the next
-out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
-
-- `Tracker.lua` inserts `ObjectiveTrackerBlockTemplate` headers for each zone.
-  Header clicks and the collapse arrow toggle the zone, and the state lives in
-  `ForeverQuestPinsDB.trackerCollapsedZones["Name-Surname"]`, outside
-  `ns.defaults` so settings sync never copies it.
-- Zone headers use `ObjectiveTrackerHeaderFont`, `OBJECTIVE_TRACKER_COLOR`, and
-  `ObjectiveTrackerModuleMinimizeButtonTemplate`. The **Quests** module header
-  stays fixed. All other blocks scroll.
-- Scrolling reparents the module's `ContentsFrame` into a `ScrollFrame`. The
-  module sets the scroll child's width before the base layout so quest text is
-  measured at the real width, then caps `contentsHeight` to the available
-  viewport in `UpdateScrollViewport`. The scroll child keeps the full content
-  height, and `SetCollapsed` hides and resets the viewport. Mouse wheel handlers
-  are attached to the module, scroll frame, content, zone headers, quest blocks,
-  item buttons, and POI buttons. Quest blocks keep wheel and hover input but do
-  not take clicks, so their header, item, and POI buttons keep working when a
-  block is reused. Blizzard turns a POI icon's mouse off during its own updates, so
-  the end of every layout re-enables it on each used block's `poiButton` with
-  `ClaimRegionMouse`. Zone headers keep their row click so the area beside the
-  collapse arrow still toggles, and auto-quest popups keep it so their row opens
-  the quest. The bottom inset is configurable as
-  `trackerBottomInset`, default 15px and adjustable from 0 to 60px, so the last row
-  can clear the action bars without the old large gap.
-- Auto-quest popup blocks use a negative offset in Blizzard's module. The
-  tracker clamps that offset to zero inside the scroll child so the popup's left
-  edge and icon are not clipped.
-- Quest blocks use a 30px indent so the visible 20px POI icon stays inside the
-  clipped scroll area. The wider POI glow is hidden there instead of clipping
-  its edge. Zone headers use a 7px offset so their text lines up with the
-  **Quests** module header.
-- When a non-all filter has no matches, the module keeps its header available
-  with a muted "No tracked quests match this filter." block. The right-click
-  menu stays reachable instead of disappearing with the content.
-- Sort, filter, and zone changes reset the scroll position to the top. Quest
-  updates preserve it and clamp it when the content shrinks.
-- Edit Mode is Blizzard's existing Objective Tracker system. Moving the tracker,
-  changing its height, text size, or opacity needs no custom mover; the viewport
-  follows the height setting. The standalone tracker follows the source tracker's
-  Edit Mode position and height; there is no separate header drag.
-- `InputUtil.IsGamepadUIEnabled()` is a hard gate. When gamepad UI is active the
-  module is not added, the settings controls are disabled with a note, and the
-  setup guide disables the same Quest tracker choices. `/fqp nearest` reports
-  that the tracker is unavailable. A gamepad init callback restores Blizzard's
-  module immediately, even in combat. Uninit re-enables the saved option out of
-  combat.
-- `ns.SelectNearestQuest` uses the beta module's `BuildQuestWatchInfos`, so the
-  active filter shapes the candidate list. With the beta off it uses Blizzard's
-  raw watch list and ignores a saved filter.
-- Our module's quest events are unregistered when the beta is turned off and
-  registered again when it is turned back on, so a hidden module does not keep
-  processing watch-list or turn-in events.
-- Registration waits for `QuestObjectiveTracker.uiOrder` and the manager's
-  container mapping. If the client is not ready, it retries on a one-second
-  timer instead of adding a duplicate module before `ObjectiveTrackerManager.Init`.
-- During combat, the standalone module stays active. It no longer lives inside
-  Blizzard's tracker container, so its layout does not taint the container or quest
-  log when the map places pins. Gamepad activation still restores Blizzard's module
-  immediately because leaving our module active would disrupt Blizzard's gamepad
-  targeting.
-- Plain left clicks on quest titles use a `SecureActionButtonTemplate` overlay,
-  following Questie's Forever tracker. The overlay selects the quest with
-  `C_QuestLog.SetSelectedQuest` and opens its map with `C_Map.OpenWorldMap`
-  through `ns.SecureCall`, finds Blizzard's quest title or tracker header, and
-  sets `clickbutton` and `type=click` so Blizzard's own secure handler opens the
-  details. Both calls write the quest log layout and scroll state, so running
-  them from the insecure PreClick script would taint those fields and block
-  `SetPassThroughButtons` in combat. Calling `OnBlockHeaderClick` directly from
-  addon code has the same effect. Modified clicks fall through to the block's
-  own handler, which keeps the secure delegate/fallback. A plain left click opens
-  the map and is consumed even when no Blizzard title is found. Scrolling or laying
-  out the list detaches the overlay so it cannot stay over the row that was under
-  the cursor, and `RefreshSecureQuestButton` attaches it to the hovered header again
-  when the mouse is still there. Zone headers
-  shadow the block's `OnHeaderClick` in `AddZoneHeader` so they still toggle
-  without putting the module in the quest click path. The custom quest module and
-  the professions clone override `GetContextMenuParent` to return the standalone
-  container, so Blizzard's right-click menu stays on its own handler without
-  writing `ObjectiveTrackerManager.moduleToContainerMap`.
-- The professions clone is created with `ObjectiveTrackerModuleTemplate` and
-  `ProfessionsRecipeTrackerMixin` inside the standalone container. It uses
-  Blizzard's recipe data and block rendering but owns every frame and layout write,
-  so the map never sees an addon-owned Blizzard module. If the client does not
-  expose the mixin, the beta tracker shows quests only.
-- `SpokenTracker.lua` attaches Spoken's Play button to quest blocks when `Spoken`
-  and `VoiceOver.QuestOverlayUI` are present. It hooks the module's `AddBlock`,
-  sweeps the existing `usedBlocks` when Spoken loads and on
-  `VOICE_PACKS_LOADED`, `PART_SWITCHED`, and `UpdateTrackerButtons`, and hides the
-  button when `ShowsTrackerButton` is false. It never writes
-  `block.rightEdgeOffset`, so the item button's click path stays untouched.
-
-Runtime cases cover grouping, every sort and filter, the current-zone match,
-**Other**, missing header and distance APIs, the per-character collapse table,
-combat caching, combat retention of the standalone tracker, module registration and
-restoration, secure quest-click delegation, parked-source placement, overlay
-placement after a scroll and after a layout under the mouse, gamepad fallback, zone
-header insertion, collapse skipping, and the scroll viewport math. In-game checks
-still cover the
-side-by-side look, Edit Mode position and height changes, scrolling over every
-control, animations,
-combat, taint, and the gamepad transition.
-
-Known limits: the module relies on Blizzard's tracker internals; if a client patch
-renames them, `CanUseQuestTracker` leaves Blizzard's tracker unchanged. Third-party
-addons that enumerate tracker blocks by the `quest` tag also see zone header blocks;
-those blocks use string IDs and are ignored by normal quest consumers. The standalone
-tracker is not part of Blizzard's Edit Mode system, so it follows the source tracker's
-position and height through a poll instead of owning an Edit Mode layout.
 
 ## Quest item sparkles
 

@@ -1,5 +1,6 @@
-## 1.3.5 - 2026-12-02
+## 1.4.0 - 2026-12-03
 
-- Fix beta tracker quest icons not responding to clicks until the list was relayouted, such as by expanding or collapsing a zone.
-- Keep the beta tracker where Blizzard's tracker was while FlareUI parks it, instead of collapsing to a sliver.
-- Detach the beta tracker's quest click area when its list scrolls, so a click can no longer select the quest that was previously under the cursor.
+- Remove the optional beta quest tracker. Blizzard's original tracker is used again.
+- Remove the beta tracker settings, sort and filter controls, collapse state, and Spoken tracker bridge.
+- Keep map pins, map pin filters, nameplate icons, NPC tooltips, waypoints, Quest Finder, auto-quests, breadcrumbs, keybinds, and chat quest links.
+- Keep Hide quest tracker in combat for Blizzard's tracker.

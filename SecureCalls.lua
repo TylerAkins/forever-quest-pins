@@ -30,6 +30,28 @@ end
 
 ns.SecureCall = SecureCall
 
+--- Wraps a callback that Blizzard will invoke later, such as a menu builder.
+--- The delegate keeps that callback out of the addon's insecure execution when
+--- the client supports one.
+--- @return function|nil
+function ns.SecureDelegate(handler)
+    if type(handler) ~= "function" then
+        return nil
+    end
+    if type(CreateSecureDelegate) == "function" then
+        local ok, delegate = pcall(CreateSecureDelegate, handler)
+        if ok and type(delegate) == "function" then
+            return delegate
+        end
+    end
+    if type(securecallfunction) == "function" then
+        return function(...)
+            return securecallfunction(handler, ...)
+        end
+    end
+    return nil
+end
+
 local function HasSecurePath()
     return type(CreateSecureDelegate) == "function"
         or type(securecallfunction) == "function"
