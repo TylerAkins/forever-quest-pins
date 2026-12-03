@@ -81,9 +81,8 @@ function ns.TryRegisterQuestLinks()
     if not ns.HookQuestLinkModule(tracker) then
         return false
     end
-    Menu.ModifyMenu("MENU_QUEST_OBJECTIVE_TRACKER", function(owner, root)
-        local ownTracker = ns.GetTrackerContextMenuParent and ns.GetTrackerContextMenuParent()
-        if owner ~= tracker:GetContextMenuParent() and owner ~= ownTracker then
+    local function BuildQuestTrackerMenu(owner, root)
+        if owner ~= tracker:GetContextMenuParent() then
             return
         end
         local questID = hoveredBlock and hoveredBlock.id
@@ -94,7 +93,10 @@ function ns.TryRegisterQuestLinks()
         root:CreateButton(L["Copy Wowhead URL"], function()
             ns.ShowWowheadQuestURL(questID)
         end)
-    end)
+    end
+    local callback = ns.SecureDelegate and ns.SecureDelegate(BuildQuestTrackerMenu)
+        or BuildQuestTrackerMenu
+    Menu.ModifyMenu("MENU_QUEST_OBJECTIVE_TRACKER", callback)
     registered = true
     return true
 end

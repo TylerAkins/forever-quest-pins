@@ -96,9 +96,7 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		"Nameplates.lua":                    "Waypoints.lua",
 		"Waypoints.lua":                     "Breadcrumbs.lua",
 		"Breadcrumbs.lua":                   "MapPins.lua",
-		"QuestLinks.lua":                    "TrackerData.lua",
-		"TrackerData.lua":                   "Tracker.lua",
-		"Tracker.lua":                       "Core.lua",
+		"QuestLinks.lua":                    "Core.lua",
 		"QuestFinder.lua":                   "Core.lua",
 	} {
 		if strings.Index(toc, before) < 0 || strings.Index(toc, after) < strings.Index(toc, before) {
@@ -179,71 +177,6 @@ func TestBookQuestListContract(t *testing.T) {
 		if !strings.Contains(source, contract) {
 			t.Errorf("Database/BookQuests.lua missing %q", contract)
 		}
-	}
-}
-
-func TestAddonLeavesBlizzardTrackerNavigationAlone(t *testing.T) {
-	base := root(t)
-	toc := read(t, base, "ForeverQuestPins.toc")
-	if !strings.Contains(toc, "Tracker.lua") {
-		t.Fatal("ForeverQuestPins.toc must load the quest tracker module")
-	}
-	replaced := regexp.MustCompile(`\.(?:BuildQuestWatchInfos|EnumQuestWatchData|SetTrackerTargetButton|SelectFirstButton|UpdateSmartNavigationOverrides)\s*=`)
-	for _, line := range strings.Split(toc, "\n") {
-		entry := strings.TrimSpace(line)
-		if entry == "" || strings.HasPrefix(entry, "#") || !strings.HasSuffix(entry, ".lua") {
-			continue
-		}
-		path := filepath.FromSlash(strings.ReplaceAll(entry, `\`, "/"))
-		if match := replaced.FindString(read(t, base, path)); match != "" {
-			t.Errorf("%s replaces Blizzard's tracker method %s", entry, match)
-		}
-	}
-	tracker := read(t, base, "Tracker.lua")
-	for _, contract := range []string{
-		"SetContainerSecurely",
-		"target:SetContainer",
-		"InputUtil.IsGamepadUIEnabled",
-		"InputUtil.RegisterForInterfaceTransitions",
-		"C_XMLUtil.GetTemplateInfo",
-		"SetScrollChild",
-		"QuestObjectiveTrackerMixin.LayoutContents",
-		"AddFilterEmptyBlock",
-		"RegisterModuleEvents",
-		"UnregisterModuleEvents",
-		"HideSourceFrame",
-		"RestoreSourceFrames",
-		"UpdateFrameAnchors",
-		"CreateProfessionsClone",
-		"ProfessionsRecipeTrackerMixin",
-		"FQPProfessionsRecipeTracker",
-		"function frame:GetContextMenuParent()",
-		"SecureActionButtonTemplate",
-		"PreClick",
-		"clickbutton",
-		"C_QuestLog.SetSelectedQuest",
-		"C_Map.OpenWorldMap",
-		"QuestLogQuests_GetQuestButton",
-	} {
-		if !strings.Contains(tracker, contract) {
-			t.Errorf("Tracker.lua missing %q", contract)
-		}
-	}
-	for _, forbidden := range []string{
-		"StartMoving",
-		"SetMovable(true)",
-		"SetUserPlaced(true)",
-		"RegisterForDrag",
-		"RemoveModuleSecurely(ObjectiveTrackerFrame",
-		"MoveProfessionsModule",
-		"moduleToContainerMap",
-	} {
-		if strings.Contains(tracker, forbidden) {
-			t.Errorf("Tracker.lua must not modify Blizzard's tracker modules with %q", forbidden)
-		}
-	}
-	if strings.Contains(tracker, "HookTrackerMenu(QuestObjectiveTracker") {
-		t.Fatal("Tracker.lua must not hook Blizzard's header while the beta is off")
 	}
 }
 
@@ -565,10 +498,6 @@ func TestAddonAvoidsBlizzardMapNavigationCalls(t *testing.T) {
 		if !strings.Contains(waypoints, contract) {
 			t.Errorf("Waypoints.lua missing secure write contract %q", contract)
 		}
-	}
-	tracker := read(t, base, "Tracker.lua")
-	if !strings.Contains(tracker, "ns.TrySecureCall") {
-		t.Error("Tracker.lua super-track selection must use the secure write path")
 	}
 }
 
