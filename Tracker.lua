@@ -171,11 +171,21 @@ local registerRetries = 0
 local standaloneFrame
 local MoveSecureQuestButtonAway
 
+-- FlareUI parks Blizzard's tracker at scale 0.001 with alpha 0 (scale and alpha run no scripts). While
+-- it is parked, its scale and alpha are not ours to copy, and the standalone tracker keeps the last
+-- rectangle it had while Blizzard's tracker was on screen.
+local PARKED_SCALE_LIMIT = 0.01
+local lastSourceRect
+
+local function SourceParked()
+    return ObjectiveTrackerFrame ~= nil and ObjectiveTrackerFrame:GetScale() < PARKED_SCALE_LIMIT
+end
+
 local function CopyFrameStyle(target, source)
     if not source then
         return
     end
-    if source.GetScale and target.SetScale then
+    if source.GetScale and target.SetScale and source:GetScale() >= PARKED_SCALE_LIMIT then
         target:SetScale(source:GetScale())
     end
     if source.GetFrameStrata and target.SetFrameStrata then
@@ -232,8 +242,23 @@ local function BottomSourceFrame()
     return nil
 end
 
+local function PlaceParked(frame)
+    frame:ClearAllPoints()
+    if lastSourceRect then
+        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", lastSourceRect.left, lastSourceRect.top)
+        frame:SetSize(lastSourceRect.width, lastSourceRect.height)
+    else
+        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -20)
+        frame:SetSize(ObjectiveTrackerFrame:GetWidth() or 250, 300)
+    end
+end
+
 local function UpdateFrameAnchors(frame)
     if not frame or not ObjectiveTrackerFrame then
+        return
+    end
+    if SourceParked() then
+        PlaceParked(frame)
         return
     end
     frame:ClearAllPoints()
@@ -246,6 +271,10 @@ local function UpdateFrameAnchors(frame)
     else
         frame:SetHeight(80)
     end
+    local left, top = frame:GetLeft(), frame:GetTop()
+    if left and top then
+        lastSourceRect = { left = left, top = top, width = frame:GetWidth(), height = frame:GetHeight() }
+    end
 end
 
 local function CreateStandaloneContainer()
@@ -254,8 +283,10 @@ local function CreateStandaloneContainer()
     end
     local frame = CreateFrame("Frame", "FQPStandaloneTracker", UIParent)
     CopyFrameStyle(frame, ObjectiveTrackerFrame)
-    frame:SetAlpha(ObjectiveTrackerFrame and ObjectiveTrackerFrame.GetAlpha
-        and ObjectiveTrackerFrame:GetAlpha() or 1)
+    if not SourceParked() then
+        frame:SetAlpha(ObjectiveTrackerFrame and ObjectiveTrackerFrame.GetAlpha
+            and ObjectiveTrackerFrame:GetAlpha() or 1)
+    end
     frame.module = nil
     frame.professionsModule = nil
     frame.dirty = false

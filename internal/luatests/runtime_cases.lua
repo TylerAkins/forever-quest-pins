@@ -6486,6 +6486,8 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         function frame:GetHeight() return self.height or 0 end
         function frame:SetWidth(width) self.width = width end
         function frame:GetWidth() return self.width or 0 end
+        function frame:GetLeft() return self.left end
+        function frame:GetTop() return self.top end
         function frame:SetSize(width, height) self.width, self.height = width, height end
         function frame:GetPoint()
             return self.point or "TOPRIGHT", self.relativeTo or UIParent,
@@ -6802,6 +6804,21 @@ cases["tracker_runtime.module_registration_and_gamepad_fallback"] = function()
         "the standalone tracker must not save an independent position")
     assert(ourModule.Header and ourModule.Header.dragRegistered ~= true,
         "the quest header must not drag the tracker outside Edit Mode")
+    standaloneTracker.left, standaloneTracker.top, standaloneTracker.width = 40, 700, 300
+    standaloneTracker:Update()
+    local sourceScale = ObjectiveTrackerFrame.GetScale
+    ObjectiveTrackerFrame.GetScale = function() return 0.001 end
+    standaloneTracker:Update()
+    for _, point in ipairs(standaloneTracker.points) do
+        assert(point.relativeTo ~= ObjectiveTrackerFrame,
+            "a parked Blizzard tracker must not stretch the standalone tracker")
+    end
+    local anchor = standaloneTracker.points[1]
+    assert(anchor and anchor.relativeTo == UIParent and anchor.x == 40 and anchor.y == 700
+        and standaloneTracker.width == 300,
+        "a parked Blizzard tracker keeps the standalone tracker at its last rectangle")
+    ObjectiveTrackerFrame.GetScale = sourceScale
+    standaloneTracker:Update()
     local professionsClone = standaloneTracker.professionsModule
     assert(#ObjectiveTrackerFrame.modules == 2
         and ObjectiveTrackerFrame:HasModule(QuestObjectiveTracker)
