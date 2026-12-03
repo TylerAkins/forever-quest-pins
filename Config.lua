@@ -766,7 +766,6 @@ function ns.SlashCommand(msg)
         print(L["  /fqp finderdebug Print Quest Finder counts and active filters"])
         print(L["  /fqp options Open addon settings"])
         print(L["  /fqp track <id> Track a quest start, objective, or turn-in"])
-        print(L["  /fqp nearest  Select the nearest tracked quest"])
         print(L["  /fqp clear    Clear the addon waypoint"])
         print(L["  /fqp on       Enable quest-start pins"])
         print(L["  /fqp off      Disable quest-start pins"])
@@ -814,25 +813,6 @@ function ns.SlashCommand(msg)
     end
     if msg == "clear" and ns.ClearWaypoint then
         ns.ClearWaypoint()
-        return
-    end
-    if msg == "nearest" then
-        if InputUtil and type(InputUtil.IsGamepadUIEnabled) == "function"
-            and InputUtil.IsGamepadUIEnabled() then
-            Print(L["The quest tracker is unavailable in gamepad UI."])
-            return
-        end
-        if ns.AddOnActionsRestricted and ns.AddOnActionsRestricted() then
-            Print(L["Select nearest quest is unavailable in combat."])
-            return
-        end
-        if ns.SelectNearestQuest then
-            if ns.SelectNearestQuest() then
-                Print(L["Selected the nearest quest."])
-            else
-                Print(L["No tracked quest with a location was found."])
-            end
-        end
         return
     end
     if msg == "on" then

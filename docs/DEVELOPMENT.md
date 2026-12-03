@@ -273,8 +273,7 @@ provider setting. Stacked start markers select their first quest.
 Forever's menu does not supply quest context, so secure post-hooks on the tracker
 header enter/leave methods identify the hovered block. The menu action captures
 its quest ID before the block can be recycled. This supports mouse right-clicks
-on Blizzard's quest titles and on the beta module's quest titles; gamepad menus
-without a hovered header are unchanged.
+on Blizzard's quest titles; gamepad menus without a hovered header are unchanged.
 
 The menu tag, hover methods, owner, and popup edit box contract were checked
 against the [Forever Blizzard UI source at 734f065](https://github.com/Gethe/wow-ui-source/tree/734f065329cff4992835b01a84f210a297db91b6),
