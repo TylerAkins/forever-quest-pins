@@ -304,11 +304,20 @@ ends at the hidden professions module, or the quest module when professions is
 empty. Disabling the option restores the alphas and input and hides the standalone
 frame. The addon never removes or moves Blizzard tracker modules.
 
+A tracker-hiding addon can park the whole source frame instead of leaving it at
+alpha 0. FlareUI sets `ObjectiveTrackerFrame` to scale 0.001 with alpha 0. The beta
+treats a source scale below `PARKED_SCALE_LIMIT` (0.01) as parked: it copies neither
+that scale nor its alpha. It anchors to the last rectangle the standalone tracker
+had while the source was visible (`lastSourceRect`), and falls back to the top-right
+corner with the source width when no rectangle has been recorded yet.
+
 The standalone frame follows Edit Mode through top anchors to the source tracker and
-a bottom anchor to the hidden professions or quest module, plus a height poll. The
-custom modules use the source tracker's available height, which is the tracker height
-minus `topModulePadding`, so an empty or collapsed stock module does not cap the
-custom list. It has no separate drag handler, so moving it outside Edit Mode does
+a bottom anchor to the hidden professions or quest module, plus a height poll. While
+the source is parked, the last-rectangle placement replaces those anchors, so the
+tracker keeps its on-screen position and size instead of collapsing with the source.
+The custom modules use the source tracker's available height, which is the tracker
+height minus `topModulePadding`, so an empty or collapsed stock module does not cap
+the custom list. It has no separate drag handler, so moving it outside Edit Mode does
 nothing. Hidden source modules and header also stop taking mouse input, so clicks and
 camera drags pass through the uncovered tracker column. The hidden Blizzard quest
 and professions modules still update to reserve their layout space, so quest and
@@ -343,7 +352,9 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
   are attached to the module, scroll frame, content, zone headers, quest blocks,
   item buttons, and POI buttons. Quest blocks keep wheel and hover input but do
   not take clicks, so their header, item, and POI buttons keep working when a
-  block is reused. Zone headers keep their row click so the area beside the
+  block is reused. Blizzard turns a POI icon's mouse off during its own updates, so
+  the end of every layout re-enables it on each used block's `poiButton` with
+  `ClaimRegionMouse`. Zone headers keep their row click so the area beside the
   collapse arrow still toggles, and auto-quest popups keep it so their row opens
   the quest. The bottom inset is configurable as
   `trackerBottomInset`, default 15px and adjustable from 0 to 60px, so the last row
@@ -394,7 +405,10 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
   `SetPassThroughButtons` in combat. Calling `OnBlockHeaderClick` directly from
   addon code has the same effect. Modified clicks fall through to the block's
   own handler, which keeps the secure delegate/fallback. A plain left click opens
-  the map and is consumed even when no Blizzard title is found. Zone headers
+  the map and is consumed even when no Blizzard title is found. Scrolling or laying
+  out the list detaches the overlay so it cannot stay over the row that was under
+  the cursor, and `RefreshSecureQuestButton` attaches it to the hovered header again
+  when the mouse is still there. Zone headers
   shadow the block's `OnHeaderClick` in `AddZoneHeader` so they still toggle
   without putting the module in the quest click path. The custom quest module and
   the professions clone override `GetContextMenuParent` to return the standalone
@@ -415,8 +429,10 @@ out-of-combat layout. Filters never call `AddQuestWatch` or `RemoveQuestWatch`.
 Runtime cases cover grouping, every sort and filter, the current-zone match,
 **Other**, missing header and distance APIs, the per-character collapse table,
 combat caching, combat retention of the standalone tracker, module registration and
-restoration, secure quest-click delegation, gamepad fallback, zone header insertion,
-collapse skipping, and the scroll viewport math. In-game checks still cover the
+restoration, secure quest-click delegation, parked-source placement, overlay
+placement after a scroll and after a layout under the mouse, gamepad fallback, zone
+header insertion, collapse skipping, and the scroll viewport math. In-game checks
+still cover the
 side-by-side look, Edit Mode position and height changes, scrolling over every
 control, animations,
 combat, taint, and the gamepad transition.
