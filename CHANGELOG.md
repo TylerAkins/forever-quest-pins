@@ -2,6 +2,12 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.3.5 - 2026-12-02
+
+- Fix beta tracker quest icons not responding to clicks until the list was relayouted, such as by expanding or collapsing a zone.
+- Keep the beta tracker where Blizzard's tracker was while FlareUI parks it, instead of collapsing to a sliver.
+- Detach the beta tracker's quest click area when its list scrolls, so a click can no longer select the quest that was previously under the cursor.
+
 ## 1.3.4 - 2026-12-02
 
 - Open beta tracker quest maps through the secure call path. Selecting a quest and opening its map no longer leaves the quest log layout and scroll state tainted, so a later in-combat map open keeps its quest pins working.
