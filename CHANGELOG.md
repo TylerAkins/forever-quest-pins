@@ -2,6 +2,13 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.4.1 - 2026-12-04
+
+- Keep quest pins from showing all over the screen after closing the map in combat.
+- Hide map pins while the map is open in combat, since a zoom or map change there would leave them in the wrong place; they return after combat.
+- Stop continent and zone pins from appearing on dungeon maps, including the Scarlet Monastery wings.
+- Keep pins inside the visible map while OpenMap zooms or pans.
+
 ## 1.4.0 - 2026-12-03
 
 - Remove the optional beta quest tracker. It replaced Blizzard's tracker with FQP frames, was visually different from Blizzard's tracker, and moved when zones expanded or collapsed. Blizzard's original tracker is used again.
