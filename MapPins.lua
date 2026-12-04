@@ -64,14 +64,19 @@ local lastMouseX, lastMouseY
 local liveAccum = 0
 local stitchedPins = false
 local ReprojectStitchedPins
+local HideSpawnCloud
+local HideGamepadTooltip
 -- Pins stay click-through on world and continent maps so the map can still be
 -- dragged. While Shift is held they accept clicks so Shift-click can hide them.
 local shiftClickArmed = false
 local canvasCache
 local canvasCacheName
+local pinClipFrame
+local pinClipViewport
 local pinLayer
 local pinLayerCanvas
 local pinLayerScale
+local pinWatcher
 local lastStatus = {
     viewedMap = nil,
     count = 0,
@@ -185,28 +190,91 @@ end
 
 -- Addon frames must not be children of the map canvas. Adding them changes the
 -- canvas child list from addon code, which taints Blizzard's pin placement and
--- blocks its protected calls in combat. Mirror the canvas on a UIParent child
--- and parent our pins there instead.
+-- blocks its protected calls in combat. Mirror the canvas on an addon clip
+-- frame and parent our pins there instead.
+--
+-- The clip frame stays on UIParent so pins keep their own strata, alpha, and
+-- draw order. A 1px watcher child of WorldMapFrame mirrors the map's visibility
+-- through OnShow/OnHide, so closing the map hides the pins without reading any
+-- map state in combat. The clip frame covers the visible scroll viewport, not
+-- the zoomable canvas, so pins stay inside the map window while OpenMap is
+-- zoomed or panned.
+local function GetPinViewport(canvas)
+    local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if scroll and scroll.GetWidth then
+        return scroll
+    end
+    if WorldMapFrame and WorldMapFrame.GetWidth then
+        return WorldMapFrame
+    end
+    return canvas
+end
+
 local function GetPinLayer(canvas)
     if not canvas then
+        if pinClipFrame then
+            pinClipFrame:Hide()
+        end
         if pinLayer then
             pinLayer:Hide()
         end
         return nil
     end
-    if not pinLayer then
-        pinLayer = CreateFrame("Frame", "ForeverQuestPinsMapPinLayer", UIParent)
-        pinLayer:EnableMouse(false)
-        if pinLayer.SetClipsChildren then
-            pinLayer:SetClipsChildren(true)
+    if not pinClipFrame then
+        pinClipFrame = CreateFrame("Frame", "ForeverQuestPinsMapPinClip", UIParent)
+        pinClipFrame:EnableMouse(false)
+        if pinClipFrame.SetClipsChildren then
+            pinClipFrame:SetClipsChildren(true)
         end
+        if pinClipFrame.SetFrameStrata then
+            pinClipFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+        end
+        if pinClipFrame.SetFrameLevel then
+            pinClipFrame:SetFrameLevel(1)
+        end
+        pinLayer = CreateFrame("Frame", "ForeverQuestPinsMapPinLayer", pinClipFrame)
+        pinLayer:EnableMouse(false)
+        -- Blizzard's own FrameWatcher uses the same pattern: a child frame that
+        -- stays shown so its OnShow/OnHide follow the parent's visibility.
+        pinWatcher = CreateFrame("Frame", "ForeverQuestPinsMapPinWatcher", WorldMapFrame or UIParent)
+        pinWatcher:EnableMouse(false)
+        pinWatcher:SetSize(1, 1)
+        pinWatcher:SetAlpha(0)
+        pinWatcher:Show()
+        pinWatcher:SetScript("OnShow", function()
+            if pinClipFrame then
+                pinClipFrame:Show()
+            end
+            if pinLayer then
+                pinLayer:Show()
+            end
+        end)
+        pinWatcher:SetScript("OnHide", function()
+            if pinClipFrame then
+                pinClipFrame:Hide()
+            end
+            if pinLayer then
+                pinLayer:Hide()
+            end
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end)
+        pinClipFrame:Show()
+        pinLayer:Show()
+    end
+    local viewport = GetPinViewport(canvas)
+    if pinClipViewport ~= viewport then
+        pinClipViewport = viewport
+        pinClipFrame:ClearAllPoints()
+        pinClipFrame:SetAllPoints(viewport)
     end
     local scale = 1
-    if canvas.GetEffectiveScale and UIParent.GetEffectiveScale then
+    if canvas.GetEffectiveScale and pinClipFrame.GetEffectiveScale then
         local canvasScale = canvas:GetEffectiveScale()
-        local uiScale = UIParent:GetEffectiveScale()
-        if canvasScale and uiScale and uiScale > 0 then
-            scale = canvasScale / uiScale
+        local clipScale = pinClipFrame:GetEffectiveScale()
+        if canvasScale and clipScale and clipScale > 0 then
+            scale = canvasScale / clipScale
         end
     end
     if pinLayerScale ~= scale then
@@ -224,11 +292,13 @@ local function GetPinLayer(canvas)
             pinLayer:SetFrameLevel(1)
         end
     end
-    pinLayer:Show()
     return pinLayer
 end
 
 local function HidePinLayer()
+    if pinClipFrame then
+        pinClipFrame:Hide()
+    end
     if pinLayer then
         pinLayer:Hide()
     end
@@ -250,6 +320,119 @@ end
 -- Project 0-100 coordinates onto the currently viewed UiMapID.
 -- Needs C_Map.GetMapRectOnMap for continent / parent maps. If that API is
 -- missing, pins only appear when the viewed map equals the quest map.
+local function ListedDescendant(ancestorMapID, mapID)
+    local getChildren = C_Map and C_Map.GetMapChildrenInfo
+    if type(getChildren) ~= "function" then
+        return nil
+    end
+    local children = getChildren(ancestorMapID, nil, true)
+    if type(children) ~= "table" then
+        return nil
+    end
+    for i = 1, #children do
+        local child = children[i]
+        local childID = type(child) == "table" and (child.mapID or child[1]) or child
+        if childID == mapID then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsMapWithinUncached(mapID, ancestorMapID)
+    if not mapID or not ancestorMapID then
+        return false
+    end
+    if mapID == ancestorMapID then
+        return true
+    end
+    local getInfo = C_Map and C_Map.GetMapInfo
+    if type(getInfo) ~= "function" then
+        -- Without map data, keep the old broad projection rather than hiding
+        -- every descendant pin.
+        return true
+    end
+    local info = getInfo(mapID)
+    if not info then
+        return true
+    end
+    if info.parentMapID == nil then
+        -- Older UiMapDetails have no parentMapID. Enumerating the viewed map's
+        -- descendants still answers the same question.
+        local listed = ListedDescendant(ancestorMapID, mapID)
+        if listed == nil then
+            return true
+        end
+        return listed
+    end
+    local seen = {}
+    local current = mapID
+    local currentInfo = info
+    for _ = 1, 16 do
+        if seen[current] then
+            return false
+        end
+        seen[current] = true
+        local parent = currentInfo.parentMapID
+        if parent == ancestorMapID then
+            return true
+        end
+        if not parent then
+            local listed = ListedDescendant(ancestorMapID, mapID)
+            if listed == nil then
+                return true
+            end
+            return listed
+        end
+        if parent == current then
+            return false
+        end
+        if parent == 0 then
+            -- A root map cannot be a descendant of the viewed map. Confirm with
+            -- the client's descendant list so a partial parent chain that
+            -- reports 0 for every map cannot hide valid pins.
+            local listed = ListedDescendant(ancestorMapID, mapID)
+            if listed == nil then
+                return false
+            end
+            return listed
+        end
+        current = parent
+        currentInfo = getInfo(current)
+        if not currentInfo then
+            return true
+        end
+    end
+    return false
+end
+
+-- The map tree is fixed for the session. One lookup per quest map keeps a
+-- continent or zone repaint from walking the same parent chain per coordinate.
+local mapWithinCache = {}
+local mapWithinCacheAncestor
+
+local function IsMapWithin(mapID, ancestorMapID)
+    if not mapID or not ancestorMapID then
+        return false
+    end
+    if mapWithinCacheAncestor ~= ancestorMapID then
+        mapWithinCacheAncestor = ancestorMapID
+        mapWithinCache = {}
+    end
+    local cached = mapWithinCache[mapID]
+    if cached ~= nil then
+        return cached
+    end
+    cached = IsMapWithinUncached(mapID, ancestorMapID)
+    mapWithinCache[mapID] = cached
+    return cached
+end
+
+local function InsideMap(nx, ny)
+    -- Tolerate floating point noise at the map edges.
+    return nx and ny and nx >= -0.001 and ny >= -0.001 and nx <= 1.001 and ny <= 1.001
+end
+
 function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     local nx, ny = Norm(x, y)
     if not nx or not ny or not questMapID or not viewedMapID then
@@ -265,6 +448,13 @@ function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     if questMapID == viewedMapID then
         return nx, ny
     end
+    -- Never project a parent map's coordinates down onto the map being viewed.
+    -- Viewing a dungeon used to import every continent pin into its small map.
+    -- A quest map must be the viewed map or one of its descendants (a dungeon
+    -- under the viewed zone, or a zone under the viewed continent).
+    if not IsMapWithin(questMapID, viewedMapID) then
+        return nil, nil
+    end
     if not (C_Map and C_Map.GetMapRectOnMap) then
         return nil, nil
     end
@@ -272,7 +462,12 @@ function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     if not minX or (minX == 0 and maxX == 0 and minY == 0 and maxY == 0) then
         return nil, nil
     end
-    return minX + ((maxX - minX) * nx), minY + ((maxY - minY) * ny)
+    local mapX = minX + ((maxX - minX) * nx)
+    local mapY = minY + ((maxY - minY) * ny)
+    if not InsideMap(mapX, mapY) then
+        return nil, nil
+    end
+    return mapX, mapY
 end
 
 local function TrySetAtlas(tex, name)
@@ -527,7 +722,7 @@ end
 local cloudDots = {}
 local cloudOwner
 
-local function HideSpawnCloud()
+HideSpawnCloud = function()
     for i = 1, #cloudDots do
         cloudDots[i]:Hide()
     end
@@ -548,7 +743,7 @@ local function GetGamepadTooltip()
     return gamepadTooltip
 end
 
-local function HideGamepadTooltip()
+HideGamepadTooltip = function()
     if gamepadTooltip then
         gamepadTooltip:Hide()
     end
@@ -2256,6 +2451,7 @@ end
 -- taints the map's pin placement; the post-combat poll picks up any change.
 local mapWatch = CreateFrame("Frame")
 local mapOpen = false
+local combatPinsHidden = false
 local lastStitchedObserved
 local lastViewedMapID
 local lastCanvasScale
@@ -2384,8 +2580,21 @@ end
 
 mapWatch:SetScript("OnUpdate", function(_, elapsed)
     if InCombatLockdown and InCombatLockdown() then
+        -- Pins cannot be repositioned without reading map state, which taints
+        -- Blizzard's pin placement in combat. A zoom or map change would leave
+        -- them stale, so hide them for the fight and put them back afterward.
+        if not combatPinsHidden then
+            combatPinsHidden = true
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
         return
     end
+    combatPinsHidden = false
     pollAccum = pollAccum + elapsed
     if pollAccum >= POLL_GAP then
         pollAccum = 0
@@ -2448,6 +2657,11 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
         liveAccum = 0
     else
         liveAccum = 0
+    end
+    if pinClipFrame and pinLayer and not pinClipFrame:IsShown()
+        and pinWatcher and pinWatcher.IsVisible and pinWatcher:IsVisible() then
+        pinClipFrame:Show()
+        pinLayer:Show()
     end
 end)
 

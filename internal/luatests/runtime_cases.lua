@@ -3084,6 +3084,7 @@ local function setupPinRendering()
             SetFrameStrata = function(self, strata) self.strata = strata end, SetAlpha = function() end,
             Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end,
             IsShown = function(self) return self.shown == true end,
+            IsVisible = function(self) return self.shown == true end,
             SetAllPoints = function(self, target) self.allPoints = target end,
             SetClipsChildren = function(self, clips) self.clipsChildren = clips end,
             ClearAllPoints = function() end,
@@ -3098,6 +3099,8 @@ local function setupPinRendering()
     UIParent.GetEffectiveScale = function() return 1 end
     cloudFrames = {}
     pinLayer = nil
+    pinClip = nil
+    pinWatcher = nil
     mapCanvas = canvas
     local map = frame()
     map.GetCanvas = function() return canvas end
@@ -3111,8 +3114,12 @@ local function setupPinRendering()
         created.parent = parent
         if frameType == "Frame" and not parent then
             mapWatch = created
+        elseif name == "ForeverQuestPinsMapPinClip" then
+            pinClip = created
         elseif name == "ForeverQuestPinsMapPinLayer" then
             pinLayer = created
+        elseif name == "ForeverQuestPinsMapPinWatcher" then
+            pinWatcher = created
         elseif parent == UIParent then
             cloudFrames[#cloudFrames + 1] = created
         elseif parent then
@@ -3475,8 +3482,11 @@ cases["map_pins_runtime.pins_never_use_blizzard_pin_pool"] = function()
     InputUtil = { IsGamepadUIEnabled = function() return false end }
     ns.MapPins:Refresh("mouse-test")
     assert(acquireCalls == 0, "ordinary map pins must stay out of Blizzard's pin pool")
-    assert(pin and pin.parent == pinLayer and pinLayer.parent == UIParent,
-        "pins must live on an addon layer, never on the map canvas")
+    assert(pin and pin.parent == pinLayer and pinLayer.parent == pinClip
+        and pinClip.parent == UIParent,
+        "pins must live on an addon clip layer, never on the map canvas")
+    assert(pinWatcher.parent == WorldMapFrame,
+        "a watcher child of the map must hide the layer when the map closes")
     assert(pin.scripts.OnClick == ForeverQuestPinsMapPinMixin.OnClick,
         "ordinary pins must keep the addon's click handler")
 
@@ -3493,6 +3503,155 @@ cases["map_pins_runtime.pins_never_use_blizzard_pin_pool"] = function()
     WorldMapFrame.RemovePin = previousRemovePin
     MapCanvasPinMixin = previousMixin
     InputUtil = previousInputUtil
+end
+
+cases["map_pins_runtime.pin_layer_hides_with_map_and_clips_to_viewport"] = function()
+    setupPinRendering()
+    local scroll = {
+        GetWidth = function() return 800 end,
+        GetHeight = function() return 600 end,
+    }
+    WorldMapFrame.ScrollContainer = scroll
+    scroll.Child = mapCanvas
+
+    ns.MapPins:Refresh("layer")
+    assert(pinClip and pinClip.parent == UIParent,
+        "the pin layer must stay on UIParent so its draw order does not change")
+    assert(pinWatcher and pinWatcher.parent == WorldMapFrame,
+        "a watcher child of the map mirrors the map's visibility")
+    assert(pinClip.clipsChildren == true,
+        "the clip layer must hide pins outside the visible map area")
+    assert(pinClip.allPoints == scroll,
+        "the clip layer must cover the scroll viewport, not the zoomable canvas")
+    assert(pinLayer.allPoints == mapCanvas,
+        "pins must stay anchored to the map canvas so their coordinates project")
+
+    pinWatcher.scripts.OnHide(pinWatcher)
+    assert(pinClip.shown == false and pinLayer.shown == false,
+        "closing the map must hide the pin layer, including in combat")
+    ns.MapPins:RepositionAll()
+    assert(pinClip.shown == false and pinLayer.shown == false,
+        "a reposition before the close poll must not re-show the pins")
+    pinWatcher.scripts.OnShow(pinWatcher)
+    assert(pinClip.shown == true and pinLayer.shown == true,
+        "reopening the map must show the pin layer again")
+end
+
+cases["map_pins_runtime.openmap_stitched_pins_hide_in_combat"] = function()
+    setupPinRendering()
+    local combat = false
+    InCombatLockdown = function() return combat end
+    OpenMapAPI = {
+        IsStitched = function() return true end,
+        WorldFromMap = function(_, x, y) return x, y end,
+        MapFromWorld = function(_, x, y) return x, y end,
+    }
+
+    ns.MapPins:Refresh("open")
+    assert(pinClip.shown == true, "pins start visible on the open map")
+    combat = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == false and pinLayer.shown == false,
+        "OpenMap's stitched combat view must hide the addon pins")
+    combat = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == true and pinLayer.shown == true,
+        "pins must return after combat when the map is still open")
+end
+
+cases["map_pins_runtime.combat_hides_pins_before_zoom_can_misplace_them"] = function()
+    setupPinRendering()
+    local combat = false
+    InCombatLockdown = function() return combat end
+
+    ns.MapPins:Refresh("open")
+    assert(pinClip.shown == true, "pins start visible on the open map")
+    combat = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == false and pinLayer.shown == false,
+        "a zoom in combat must not leave the pins in stale positions")
+    combat = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == true and pinLayer.shown == true,
+        "pins must return after combat when the map is still open")
+end
+
+cases["map_pins_runtime.map_hierarchy_lookup_is_cached_per_view"] = function()
+    setupPinRendering()
+    local calls = 0
+    C_Map.GetMapInfo = function(id)
+        calls = calls + 1
+        return ({
+            [1] = { mapID = 1, mapType = 3, parentMapID = 3 },
+            [2] = { mapID = 2, mapType = 3, parentMapID = 3 },
+            [3] = { mapID = 3, mapType = 2, parentMapID = 4 },
+            [4] = { mapID = 4, mapType = 1, parentMapID = 0 },
+        })[id]
+    end
+    C_Map.GetMapRectOnMap = function() return 0, 1, 0, 1 end
+
+    for _ = 1, 100 do
+        ns.ProjectToViewedMap(2, 50, 50, 1)
+    end
+    assert(calls <= 3,
+        "one hierarchy walk per quest map must serve every coordinate in a view")
+end
+
+cases["map_pins_runtime.dungeon_view_keeps_pins_on_the_viewed_map"] = function()
+    setupPinRendering()
+    local mapID = 1
+    WorldMapFrame.GetMapID = function() return mapID end
+    C_Map.GetMapInfo = function(id)
+        return ({
+            [1] = { mapID = 1, mapType = 4, parentMapID = 2 },
+            [2] = { mapID = 2, mapType = 3, parentMapID = 3 },
+            [3] = { mapID = 3, mapType = 2, parentMapID = 4 },
+            [4] = { mapID = 4, mapType = 1, parentMapID = 0 },
+        })[id]
+    end
+    -- The client reports a parent zone rectangle on the dungeon. The hierarchy
+    -- check must still refuse to project the parent zone's pins down onto it.
+    C_Map.GetMapRectOnMap = function() return 0, 1, 0, 1 end
+    ns.Quests = {
+        [101] = { mapID = 1, x = 40, y = 40 },
+        [102] = { mapID = 2, x = 40, y = 40 },
+        [103] = { mapID = 3, x = 40, y = 40 },
+    }
+    ns.ByMap = { [1] = { 101 }, [2] = { 102 }, [3] = { 103 } }
+
+    ns.MapPins:Refresh("dungeon")
+    local status = ns.MapPins:GetStatus()
+    assert(status.count == 1, "only quests on the dungeon map may paint there")
+    assert(status.paintedIDs[101])
+    assert(not status.paintedIDs[102],
+        "the parent zone must not paint its pins on the dungeon map")
+    assert(not status.paintedIDs[103],
+        "another continent map must not paint its pins on the dungeon map")
+
+    mapID = 2
+    ns.MapPins:Refresh("zone")
+    status = ns.MapPins:GetStatus()
+    assert(status.paintedIDs[101], "the zone view still shows its dungeon child's pins")
+    assert(status.paintedIDs[102], "the zone view still shows its own pins")
+    assert(not status.paintedIDs[103], "a continent pin is not projected down onto a zone")
+end
+
+cases["map_pins_runtime.projection_drops_coordinates_outside_the_viewed_map"] = function()
+    setupPinRendering()
+    WorldMapFrame.GetMapID = function() return 3 end
+    C_Map.GetMapInfo = function(id)
+        return ({
+            [1] = { mapID = 1, mapType = 3, parentMapID = 3 },
+            [3] = { mapID = 3, mapType = 2, parentMapID = 4 },
+        })[id]
+    end
+    C_Map.GetMapRectOnMap = function() return -2, -1, 0, 1 end
+    ns.Quests = { [101] = { mapID = 1, x = 50, y = 50 } }
+    ns.ByMap = { [1] = { 101 } }
+
+    ns.MapPins:Refresh("outside")
+    assert(ns.MapPins:GetStatus().count == 0,
+        "coordinates that project off the viewed map must be dropped")
 end
 
 cases["map_pins_runtime.gamepad_pins_clear_discovered_map_art"] = function()
