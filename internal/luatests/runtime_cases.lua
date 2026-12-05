@@ -3120,7 +3120,7 @@ local function setupPinRendering()
             pinLayer = created
         elseif name == "ForeverQuestPinsMapPinWatcher" then
             pinWatcher = created
-        elseif parent == UIParent then
+        elseif parent == UIParent or parent == pinClip then
             cloudFrames[#cloudFrames + 1] = created
         elseif parent then
             pin = created
@@ -3570,10 +3570,118 @@ cases["map_pins_runtime.combat_hides_pins_before_zoom_can_misplace_them"] = func
     mapWatch.scripts.OnUpdate(mapWatch, 0.1)
     assert(pinClip.shown == false and pinLayer.shown == false,
         "a zoom in combat must not leave the pins in stale positions")
+    pinWatcher.scripts.OnShow(pinWatcher)
+    assert(pinClip.shown == false and pinLayer.shown == false,
+        "showing the map in combat must not flash the pins before the watch hides them")
     combat = false
     mapWatch.scripts.OnUpdate(mapWatch, 0.1)
     assert(pinClip.shown == true and pinLayer.shown == true,
         "pins must return after combat when the map is still open")
+end
+
+cases["map_pins_runtime.openmap_dungeon_view_hides_pins"] = function()
+    setupPinRendering()
+    ns.MapPins:Refresh("open")
+    assert(pinClip.shown == true, "pins start visible on the world map")
+
+    local view = { shown = true }
+    view.IsShown = function(self) return self.shown end
+    _G.OpenMapDungeonView = view
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == false,
+        "OpenMap's custom dungeon view must hide world pins")
+
+    ns.MapPins:Refresh("while-overlay")
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon",
+        "a refresh over the custom dungeon view must not repaint world pins")
+    assert(pinClip.shown == false, "the pin layer must stay hidden under the overlay")
+
+    view.shown = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(pinClip.shown == true,
+        "pins must return when OpenMap's custom dungeon view closes")
+end
+
+cases["map_pins_runtime.dungeon_journal_world_map_overlay_hides_pins"] = function()
+    setupPinRendering()
+    local attached = true
+    _G.ForeverDungeonJournal_NS = {
+        IsWorldMapOverlayAttached = function() return attached end,
+    }
+
+    ns.MapPins:Refresh("overlay")
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon",
+        "Dungeon Journal's dungeon map must suppress world pins")
+    assert(pinClip == nil,
+        "no pin layer should be created over another addon's dungeon map")
+
+    attached = false
+    ns.MapPins:Refresh("world")
+    assert(ns.MapPins:GetStatus().count == 1, "pins return after the overlay closes")
+    assert(pin and pinClip.shown == true)
+end
+
+cases["map_pins_runtime.leatrix_dungeon_map_hides_pins"] = function()
+    setupPinRendering()
+    local art = {
+        GetTexture = function() return "Interface\\AddOns\\Leatrix_Maps\\Leatrix_Maps_Dungeon_01" end,
+    }
+    local canvas = {
+        GetRegions = function() return { art } end,
+        GetChildren = function() return {} end,
+    }
+    local overlay = {
+        shown = true,
+        IsShown = function(self) return self.shown end,
+        GetRegions = function() return {} end,
+        GetChildren = function() return { canvas } end,
+    }
+    local container = {
+        GetWidth = function() return 800 end,
+        GetHeight = function() return 600 end,
+        GetChildren = function() return { overlay } end,
+    }
+    WorldMapFrame.ScrollContainer = container
+    _G.LeaMapsDungeonTooltip = {}
+
+    ns.MapPins:Refresh("leatrix")
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon",
+        "Leatrix Maps' dungeon map must suppress world pins")
+    assert(pinClip == nil,
+        "no pin layer should be created over Leatrix Maps' dungeon map")
+
+    overlay.shown = false
+    ns.MapPins:Refresh("world")
+    assert(ns.MapPins:GetStatus().count == 1, "pins return after Leatrix closes its map")
+    assert(pin and pinClip.shown == true)
+end
+
+cases["map_pins_runtime.any_full_map_overlay_hides_pins"] = function()
+    setupPinRendering()
+    local overlay = {
+        shown = true,
+        IsShown = function(self) return self.shown end,
+        GetWidth = function() return 800 end,
+        GetHeight = function() return 600 end,
+        IsMouseEnabled = function() return true end,
+    }
+    local container = {
+        Child = mapCanvas,
+        GetWidth = function() return 800 end,
+        GetHeight = function() return 600 end,
+        GetChildren = function() return { mapCanvas, overlay } end,
+    }
+    WorldMapFrame.ScrollContainer = container
+
+    ns.MapPins:Refresh("generic-overlay")
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon",
+        "any addon's full map overlay must suppress world pins")
+    assert(pinClip == nil, "no pin layer should be created over another addon's map")
+
+    overlay.shown = false
+    ns.MapPins:Refresh("world")
+    assert(ns.MapPins:GetStatus().count == 1, "pins return after the overlay closes")
+    assert(pin and pinClip.shown == true)
 end
 
 cases["map_pins_runtime.map_hierarchy_lookup_is_cached_per_view"] = function()
@@ -3939,6 +4047,8 @@ cases["map_pins_runtime.spawn_cloud_dots_use_map_pixels"] = function()
     pin.centerX, pin.centerY = 1000, 0
     pin.scripts.OnEnter(pin)
     assert(#cloudFrames == 2, "cloud dots " .. tostring(#cloudFrames))
+    assert(cloudFrames[1].parent == pinClip,
+        "spawn dots must stay clipped to the visible map viewport")
     assert(cloudFrames[1].strata == "FULLSCREEN_DIALOG", "dot strata " .. tostring(cloudFrames[1].strata))
     local anchor = cloudFrames[1]
     local second = cloudFrames[2]
@@ -3972,6 +4082,39 @@ cases["map_pins_runtime.spawn_cloud_tracks_scaled_map_and_ui"] = function()
         assert(math.abs(anchor.point[5] - 400) < 0.001, "anchor y at scale " .. mapScale)
         assert(math.abs(second.point[4] - (600 + 4 * mapScale * zoom)) < 0.001, "spawn x at scale " .. mapScale)
         assert(math.abs(second.point[5] - (400 - 1.6 * mapScale * zoom)) < 0.001, "spawn y at scale " .. mapScale)
+    end
+end
+
+cases["map_pins_runtime.spawn_cloud_clips_to_the_map_and_hides_with_it"] = function()
+    setupPinRendering()
+    local scroll = {
+        GetWidth = function() return 800 end,
+        GetHeight = function() return 600 end,
+    }
+    WorldMapFrame.ScrollContainer = scroll
+    scroll.Child = mapCanvas
+    ns.Quests = {
+        [101] = { mapID = 1, x = 50, y = 50, title = "Spawn test",
+            coords = { { 50, 50, 1 }, { 50.4, 50.1, 1 }, { 50.8, 50.2, 1 } } },
+    }
+    ns.ByMap = { [1] = { 101 } }
+    options.showSpawnClusters = true
+
+    ns.MapPins:Refresh("clipped-spawn-cloud")
+    pin.scripts.OnEnter(pin)
+    local status = ns.MapPins:GetStatus()
+    assert(status.cloudCount == 3, "cloud dots " .. tostring(status.cloudCount))
+    for i = 1, #cloudFrames do
+        assert(cloudFrames[i].parent == pinClip,
+            "spawn dot " .. i .. " must be clipped to the map viewport")
+    end
+
+    pinWatcher.scripts.OnHide(pinWatcher)
+    assert(ns.MapPins:GetStatus().cloudCount == 0,
+        "closing the map must hide the spawn cloud")
+    for i = 1, #cloudFrames do
+        assert(cloudFrames[i].shown == false,
+            "spawn dot " .. i .. " stayed visible after the map closed")
     end
 end
 

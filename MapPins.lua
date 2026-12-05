@@ -118,6 +118,135 @@ local function IsOpenMapStitched()
         and OpenMapAPI.MapFromWorld and OpenMapAPI.IsStitched() or false
 end
 
+-- OpenMap and Dungeon Journal can draw their own dungeon map over the world
+-- map without changing WorldMapFrame:GetMapID(). The map underneath still
+-- reports the zone or continent, so every one of its pins would paint across
+-- the dungeon art. Hide our pins while an overlay owns the map.
+-- Leatrix Maps keeps its dungeon-map table private. Its overlay is an unnamed
+-- child of the scroll container with the dungeon art on a child frame, so look
+-- for that art only after Leatrix's dungeon-map tooltip frame exists.
+local function FrameHasLeatrixDungeonArt(frame, depth)
+    if not frame or depth > 2 then
+        return false
+    end
+    local ok, regions = pcall(frame.GetRegions, frame)
+    if ok and type(regions) == "table" then
+        for i = 1, #regions do
+            local region = regions[i]
+            if region and type(region.GetTexture) == "function" then
+                local texOk, texture = pcall(region.GetTexture, region)
+                if texOk and type(texture) == "string"
+                    and texture:find("Leatrix_Maps_Dungeon", 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    local childOk, children = pcall(frame.GetChildren, frame)
+    if childOk and type(children) == "table" then
+        for i = 1, #children do
+            if FrameHasLeatrixDungeonArt(children[i], depth + 1) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function IsLeatrixDungeonMapShown()
+    local leatrix = _G.LeaMapsLC
+    if leatrix and type(leatrix.IsDungeonMapShown) == "function" then
+        local ok, shown = pcall(leatrix.IsDungeonMapShown)
+        if ok and shown then
+            return true
+        end
+    end
+    if not _G.LeaMapsDungeonTooltip then
+        return false
+    end
+    local container = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if not container or type(container.GetChildren) ~= "function" then
+        return false
+    end
+    local ok, children = pcall(container.GetChildren, container)
+    if not ok or type(children) ~= "table" then
+        return false
+    end
+    for i = 1, #children do
+        local child = children[i]
+        if child and child.IsShown and child:IsShown()
+            and FrameHasLeatrixDungeonArt(child, 0) then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsLargeMapOverlayShown()
+    local container = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if not container or type(container.GetChildren) ~= "function"
+        or type(container.GetWidth) ~= "function" or type(container.GetHeight) ~= "function" then
+        return false
+    end
+    local width, height = container:GetWidth(), container:GetHeight()
+    if not width or not height or width < 1 or height < 1 then
+        return false
+    end
+    local canvas = container.Child
+    if not canvas and WorldMapFrame.GetCanvas then
+        local ok, value = pcall(WorldMapFrame.GetCanvas, WorldMapFrame)
+        if ok then
+            canvas = value
+        end
+    end
+    local ok, children = pcall(container.GetChildren, container)
+    if not ok or type(children) ~= "table" then
+        return false
+    end
+    for i = 1, #children do
+        local child = children[i]
+        if child and child ~= canvas and child.IsShown and child:IsShown()
+            and type(child.GetWidth) == "function" and type(child.GetHeight) == "function" then
+            local childWidth, childHeight = child:GetWidth(), child:GetHeight()
+            if childWidth and childHeight
+                and childWidth >= width * 0.9 and childHeight >= height * 0.9 then
+                -- A full-map frame that takes the mouse is a map drawn over the
+                -- world map by a map addon, whatever addon it is.
+                local mouse = true
+                if type(child.IsMouseEnabled) == "function" then
+                    local mouseOk, enabled = pcall(child.IsMouseEnabled, child)
+                    mouse = not mouseOk or enabled and true or false
+                end
+                if mouse then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function IsOverlayDungeonMapShown()
+    local view = _G.OpenMapDungeonView
+    if view and type(view.IsShown) == "function" then
+        local ok, shown = pcall(view.IsShown, view)
+        if ok and shown then
+            return true
+        end
+    end
+    local journal = _G.ForeverDungeonJournal_NS
+    if journal and type(journal.IsWorldMapOverlayAttached) == "function" then
+        local ok, attached = pcall(journal.IsWorldMapOverlayAttached)
+        if ok and attached then
+            return true
+        end
+    end
+    if IsLargeMapOverlayShown() then
+        return true
+    end
+    return IsLeatrixDungeonMapShown()
+end
+
 local function InvalidateCanvas()
     canvasCache = nil
     canvasCacheName = nil
@@ -242,6 +371,11 @@ local function GetPinLayer(canvas)
         pinWatcher:SetAlpha(0)
         pinWatcher:Show()
         pinWatcher:SetScript("OnShow", function()
+            -- A map opened in combat stays pinless. Showing here would flash
+            -- the pins until the next mapWatch update hides them again.
+            if InCombatLockdown and InCombatLockdown() then
+                return
+            end
             if pinClipFrame then
                 pinClipFrame:Show()
             end
@@ -750,14 +884,15 @@ HideGamepadTooltip = function()
     gamepadTooltipPin = nil
 end
 
--- Dots live on UIParent above the map but below tooltips, and they are placed
--- in screen units.
+-- Dots live on the clipped map pin frame above the map but below tooltips.
+-- Parenting them there keeps a spawn cloud from painting outside the visible
+-- map while OpenMap is zoomed or panned; their positions stay in screen units.
 local function SpawnCloudDot(index)
     local dot = cloudDots[index]
     if dot then
         return dot
     end
-    dot = CreateFrame("Frame", nil, UIParent)
+    dot = CreateFrame("Frame", nil, pinClipFrame or UIParent)
     dot:SetFrameStrata("FULLSCREEN_DIALOG")
     dot:SetSize(SPAWN_DOT_SIZE, SPAWN_DOT_SIZE)
     local tex = dot:CreateTexture(nil, "OVERLAY")
@@ -2254,6 +2389,17 @@ function MapPins:Refresh(reason)
         lastStatus.mode = "combat-deferred"
         return
     end
+    if IsOverlayDungeonMapShown() then
+        -- The visible map is another addon's dungeon art; the world map's ID
+        -- still points at the zone underneath, so none of its pins belong on it.
+        self:CancelPendingRefresh()
+        lastStatus.mode = "overlay-dungeon"
+        hoveredPin = nil
+        HideGamepadTooltip()
+        HideSpawnCloud()
+        HidePinLayer()
+        return
+    end
     if reason == "quest-level" and refreshJob and refreshJob.mapID == ns.GetViewedMapID() then
         -- Let the paint pick up loaded levels when it finishes instead of
         -- restarting it for every quest data load.
@@ -2452,6 +2598,7 @@ end
 local mapWatch = CreateFrame("Frame")
 local mapOpen = false
 local combatPinsHidden = false
+local customDungeonMapShown = false
 local lastStitchedObserved
 local lastViewedMapID
 local lastCanvasScale
@@ -2560,6 +2707,7 @@ end
 local function OnMapClose()
     TaintNote("MapPins close")
     mapOpen = false
+    customDungeonMapShown = false
     lastStitchedObserved = nil
     lastViewedMapID = nil
     lastCanvasScale = nil
@@ -2610,7 +2758,34 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
         end
     end
     if not mapOpen then
+        customDungeonMapShown = false
         return
+    end
+    if IsOverlayDungeonMapShown() then
+        if not customDungeonMapShown then
+            customDungeonMapShown = true
+            lastStatus.mode = "overlay-dungeon"
+            MapPins:CancelPendingRefresh()
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
+        return
+    end
+    if customDungeonMapShown then
+        customDungeonMapShown = false
+        if #active > 0 then
+            -- The pins still match the map underneath; show them again without
+            -- rebuilding the whole set.
+            if lastStatus.mode == "overlay-dungeon" then
+                lastStatus.mode = "canvas"
+            end
+        else
+            ns.RequestRefresh("overlay-dungeon-hidden")
+        end
     end
     local viewedMapID = ns.GetViewedMapID()
     if viewedMapID ~= lastViewedMapID then

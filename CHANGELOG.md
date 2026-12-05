@@ -2,6 +2,12 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.4.2 - 2026-12-04
+
+- Keep spawn-point rings inside the map window when hovering item-start pins near an edge.
+- Hide world map pins while OpenMap, Dungeon Journal, Leatrix Maps, or another addon shows its own dungeon map, and restore them when that map closes.
+- Stop pins from briefly flashing when the map opens in combat.
+
 ## 1.4.1 - 2026-12-04
 
 - Keep quest pins from showing all over the screen after closing the map in combat.
