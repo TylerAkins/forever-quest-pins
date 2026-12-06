@@ -103,6 +103,18 @@ local function IsGamepadCursorVisible()
     return IsGamepadUIEnabled() and SoftCursor and SoftCursor.IsShown and SoftCursor:IsShown() or false
 end
 
+-- Never paint pins while the player is inside an instance. The dungeon map
+-- reuses WorldMapFrame, and the quest database's outdoor coordinates do not
+-- describe it, so any pin drawn there lands in the wrong place or stays after
+-- the player zones back out.
+local function PlayerIsInInstance()
+    if type(IsInInstance) ~= "function" then
+        return false
+    end
+    local ok, inInstance = pcall(IsInInstance)
+    return ok and inInstance and true or false
+end
+
 local function Norm(x, y)
     if not x or not y then
         return nil, nil
@@ -2389,6 +2401,18 @@ function MapPins:Refresh(reason)
         lastStatus.mode = "combat-deferred"
         return
     end
+    if PlayerIsInInstance() then
+        -- Instances get no pins at all, not even hidden ones. Clearing here also
+        -- removes an outdoor pin set before the player zoned in.
+        self:CancelPendingRefresh()
+        self:Clear()
+        lastStatus.mode = "instance"
+        hoveredPin = nil
+        HideGamepadTooltip()
+        HideSpawnCloud()
+        HidePinLayer()
+        return
+    end
     if IsOverlayDungeonMapShown() then
         -- The visible map is another addon's dungeon art; the world map's ID
         -- still points at the zone underneath, so none of its pins belong on it.
@@ -2602,6 +2626,7 @@ local customDungeonMapShown = false
 local lastStitchedObserved
 local lastViewedMapID
 local lastCanvasScale
+local lastInInstance = false
 local pollAccum = 0
 local POLL_GAP = 0.05
 local sizeWatchFrames = {}
@@ -2757,8 +2782,33 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
             end
         end
     end
+    local inInstance = PlayerIsInInstance()
+    if inInstance ~= lastInInstance then
+        lastInInstance = inInstance
+        if inInstance then
+            if mapOpen then
+                -- Entering an instance while the map is open leaves an outdoor
+                -- pin set behind the dungeon map. Drop it now; leaving the
+                -- instance requests a clean repaint.
+                lastStatus.mode = "instance"
+                MapPins:CancelPendingRefresh()
+                hoveredPin = nil
+                HideGamepadTooltip()
+                HideSpawnCloud()
+                MapPins:Clear()
+            end
+        elseif mapOpen then
+            ns.RequestRefresh("instance-ended")
+        end
+    end
     if not mapOpen then
         customDungeonMapShown = false
+        return
+    end
+    if inInstance then
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
         return
     end
     if IsOverlayDungeonMapShown() then

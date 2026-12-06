@@ -3684,6 +3684,57 @@ cases["map_pins_runtime.any_full_map_overlay_hides_pins"] = function()
     assert(pin and pinClip.shown == true)
 end
 
+cases["map_pins_runtime.instances_never_get_map_pins"] = function()
+    setupPinRendering()
+    IsInInstance = function() return true, "party" end
+
+    ns.MapPins:Refresh("instance")
+    assert(ns.MapPins:GetStatus().mode == "instance",
+        "a refresh inside an instance must not paint pins")
+    assert(ns.MapPins:GetStatus().count == 0,
+        "instances must have no quest pins")
+    assert(pin == nil, "no pin frame should be created inside an instance")
+    assert(pinClip == nil or pinClip.shown == false,
+        "the pin layer must stay hidden inside an instance")
+
+    IsInInstance = function() return false, "none" end
+    ns.MapPins:Refresh("world")
+    assert(ns.MapPins:GetStatus().mode == "canvas",
+        "leaving the instance restores normal map pins")
+    assert(ns.MapPins:GetStatus().count == 1)
+    assert(pin and pinClip.shown == true)
+end
+
+cases["map_pins_runtime.entering_instance_hides_pins_and_leaving_repaints"] = function()
+    setupPinRendering()
+    local inInstance = false
+    IsInInstance = function()
+        return inInstance, inInstance and "party" or "none"
+    end
+    local refreshes = {}
+    ns.RequestRefresh = function(reason)
+        refreshes[#refreshes + 1] = reason
+    end
+
+    ns.MapPins:Refresh("open")
+    assert(pinClip.shown == true, "pins start visible on the outdoor map")
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+
+    inInstance = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(ns.MapPins:GetStatus().mode == "instance",
+        "the watch must notice entering an instance")
+    assert(ns.MapPins:GetStatus().count == 0,
+        "entering an instance must clear the outdoor pin set")
+    assert(pinClip.shown == false,
+        "entering an instance must hide the pin layer")
+
+    inInstance = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(refreshes[#refreshes] == "instance-ended",
+        "leaving the instance must request a clean repaint")
+end
+
 cases["map_pins_runtime.map_hierarchy_lookup_is_cached_per_view"] = function()
     setupPinRendering()
     local calls = 0
