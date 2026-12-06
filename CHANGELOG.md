@@ -2,6 +2,10 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.4.3 - 2026-12-06
+
+- Stop placing quest pins while you are inside an instance, so dungeon, raid, battleground, and arena maps stay clear; pins return after you leave.
+
 ## 1.4.2 - 2026-12-04
 
 - Keep spawn-point rings inside the map window when hovering item-start pins near an edge.
