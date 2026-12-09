@@ -132,7 +132,7 @@ Build a clean, directly installable addon folder with:
 go run ./cmd/fqp compile-addon
 ```
 
-Each run deletes the previous `.compiled/ForeverQuestPins` directory and recreates it from the files shipped by `.pkgmeta`. The generated TOC uses the current Git description as its version. Copy `.compiled/ForeverQuestPins` directly into the client's `Interface/AddOns` directory.
+Each run deletes the previous `.compiled/ForeverQuestPins` directory and recreates it from the file list in `internal/addontools/addontools.go`, which must match `.pkgmeta`. Add a new root-level shipped file to that list, or the compiled build and the packaging test will leave it out. The generated TOC uses the current Git description as its version. Copy `.compiled/ForeverQuestPins` directly into the client's `Interface/AddOns` directory.
 
 Use `go run ./cmd/fqp compile-addon --dry-run` to list the files without changing `.compiled/`.
 
@@ -222,7 +222,7 @@ Capture is opt-in. `/fqp taint capture on` records the action timeline and polls
 
 The skipped-breadcrumb dialog no longer abandons the quest from addon code. Selecting a quest with `C_QuestLog.SetSelectedQuest` makes the quest log write `DetailsFrame.questID` and related fields under the addon's taint; the map reads them while placing pins in combat and refuses `SetPassThroughButtons`. The dialog tells the player to abandon from the quest log and sets a waypoint to the skipped breadcrumb through `ns.TrackQuest` when the quest disappears. The dialog's **Set Waypoint** action remains. A waypoint failure reports the reason but does not block the dialog.
 
-The addon keeps each pin's center for its own hover lookup and uses a private tooltip while Gamepad UI is active. Verify in game by hovering an addon pin with the controller, then closing the map, and by opening the map in combat; confirm the tooltip works and no blocked-action popup appears. Do not test with `/console taintLog` on: on Forever it breaks post-hooked methods and does not produce a usable log.
+The addon keeps each pin's center for its own hover lookup and draws the Shift-expanded quest chain on its own tooltip, `ForeverQuestPinsGamepadTooltip`, so the game's shared tooltip is never re-aligned. Gamepad UI uses the same frame for hover. Only the chain lines are set to left alignment, because the client has no `GameTooltip:GetLineCount`, and the alignment is restored when the chain closes or the hover ends. Verify in game by hovering a pin with and without Shift, hovering an item afterwards to confirm its tooltip is unchanged, and by hovering an addon pin with the controller, then closing the map; confirm the tooltip works and no blocked-action popup appears. Do not test with `/console taintLog` on: on Forever it breaks post-hooked methods and does not produce a usable log.
 
 ## Support split
 
