@@ -26,6 +26,7 @@ Database\VanillaQuests.lua
 Database\BookQuests.lua
 Database\ZoneLevels.lua
 Database\BreadcrumbTargets.lua
+QuestChain.lua
 TaintWatch.lua
 Config.lua
 Sparkle.lua

@@ -646,7 +646,7 @@ cases["pin_filters_runtime.map_filters_register_with_blizzard_tracking_menu"] = 
         Insert = function(_, button) inserted[#inserted + 1] = button end,
     }
     registered.callback(nil, root)
-    assert(#inserted == 15, "the menu keeps the full filter set")
+    assert(#inserted == 16, "the menu keeps the full filter set")
     local labels = {}
     for i = 1, #inserted do labels[inserted[i].label] = true end
     for _, label in ipairs({
@@ -654,6 +654,7 @@ cases["pin_filters_runtime.map_filters_register_with_blizzard_tracking_menu"] = 
         "Dungeon / raid quest",
         "Item drop quest",
         "Collectible book quest",
+        "Quest chain in pin tooltips",
         "Click pins to track quest starts",
     }) do
         assert(labels[label], "missing filter: " .. label)
@@ -3112,6 +3113,17 @@ local function setupPinRendering()
         local created = frame()
         created.name = name
         created.parent = parent
+        if name == "ForeverQuestPinsGamepadTooltip" then
+            created.GetName = function() return name end
+            created.SetOwner = function() end
+            created.SetText = function(_, text) tooltipLines = { text }; tooltipColors = {}; lineCount = 1 end
+            created.AddLine = function(_, text, r, g, b)
+                tooltipLines[#tooltipLines + 1] = text
+                tooltipColors[#tooltipLines] = { r, g, b }
+                lineCount = lineCount + 1
+            end
+            return created
+        end
         if frameType == "Frame" and not parent then
             mapWatch = created
         elseif name == "ForeverQuestPinsMapPinClip" then
@@ -3139,10 +3151,18 @@ local function setupPinRendering()
         end,
     }
     tooltipLines = {}
+    tooltipColors = {}
+    lineCount = 0
     GameTooltip = {
         SetOwner = function() end,
-        SetText = function(_, text) tooltipLines = { text } end,
-        AddLine = function(_, text) tooltipLines[#tooltipLines + 1] = text end,
+        SetText = function(_, text) tooltipLines = { text }; lineCount = 1 end,
+        AddLine = function(_, text, r, g, b)
+            tooltipLines[#tooltipLines + 1] = text
+            tooltipColors[#tooltipLines] = { r, g, b }
+            lineCount = lineCount + 1
+        end,
+        GetLineCount = function() return lineCount end,
+        HideLine = function(_, index) table.remove(tooltipLines, index); lineCount = lineCount - 1 end,
         Show = function() end, Hide = function() end,
     }
     UnitLevel = function() return 60 end
@@ -7791,6 +7811,157 @@ cases["waypoints_runtime.refused_native_write_leaves_no_selection"] = function()
     local ok, message = ns.TrackQuest(1)
     assert(ok == false and message:find("unavailable", 1, true), tostring(message))
     assert(tracked == 0, "a refused native write must not change super tracking")
+end
+
+local function chainIDs(entries)
+    local ids = {}
+    for i, entry in ipairs(entries) do
+        assert(entry.indent >= 0, "follow-ups carry a non-negative indent")
+        ids[i] = entry.id
+    end
+    return ids
+end
+
+cases["quest_chain.follow_ups_come_from_both_prerequisite_lists"] = function()
+    ns = {
+        Quests = {
+            [1] = {},
+            [2] = { sourceQuestGroup = { 1 } },
+            [9] = { isBreadcrumb = true },
+            [3] = { sourceQuestSingle = { 1, 9 } },
+            [4] = { sourceQuestGroup = { 2, 3 } },
+        },
+    }
+    assert(loadfile("QuestChain.lua"))("ForeverQuestPins", ns)
+    local chain = ns.QuestChain
+
+    assert(table.concat(chainIDs(chain.After(1)), ",") == "2,3,4",
+        "nearest follow-ups come first and shared descendants are listed once")
+    assert(chain.After(1)[3].indent == 1, "a quest after a fork does not indent a second time")
+    assert(table.concat(chainIDs(chain.After(3)), ",") == "4", "the quest after a fork leads on")
+    assert(#chain.After(4) == 0)
+
+    local required, optional = chain.Prerequisites(4)
+    assert(table.concat(required, ",") == "2,3")
+    assert(optional == nil)
+    required, optional = chain.Prerequisites(3)
+    assert(required == nil)
+    assert(table.concat(optional, ",") == "1", "breadcrumbs are not shown as required")
+end
+
+cases["quest_chain.long_and_cyclic_chains_stay_bounded"] = function()
+    local quests = {}
+    for step = 1, 12 do
+        quests[step] = { sourceQuestSingle = { step - 1 } }
+    end
+    for id = 100, 130 do
+        quests[id] = { sourceQuestSingle = { 50 }, title = "wide" }
+    end
+    for step = 200, 234 do
+        quests[step] = { sourceQuestSingle = { step - 1 }, title = "deep " .. step }
+    end
+    for id = 300, 329 do
+        quests[id] = { sourceQuestSingle = { 60 }, title = "exact " .. id }
+    end
+    quests[199] = {}
+    quests[60] = {}
+    quests[50] = {}
+    quests[20] = { sourceQuestSingle = { 21 } }
+    quests[21] = { sourceQuestSingle = { 20 } }
+    ns = { Quests = quests }
+    assert(loadfile("QuestChain.lua"))("ForeverQuestPins", ns)
+    local chain = ns.QuestChain
+
+    local deep, deepCut = chain.After(1)
+    assert(#deep == 11 and deep[#deep].id == 12 and not deepCut, "a long line is no longer cut at eight steps")
+    assert(deep[6].indent == 0, "a straight chain stays flat")
+    local wide, wideCut = chain.After(50)
+    assert(#wide == 30 and wide[1].id == 100 and wide[30].id == 129 and wideCut,
+        "a wide chain is cut at 30 and reports it")
+    local complete, completeCut = chain.After(60)
+    assert(#complete == 30 and not completeCut,
+        "a chain of exactly the limit is not reported as cut")
+    local beyond, beyondCut = chain.After(199)
+    assert(#beyond == 30 and beyond[#beyond].id == 229 and beyondCut,
+        "a chain deeper than the limit reports the quests it left out")
+    assert(#chain.After(20) == 1 and #chain.After(21) == 1, "a cycle does not repeat quests")
+end
+
+cases["map_pins_runtime.shift_expands_the_quest_chain_tooltip"] = function()
+    setupPinRendering()
+    ns.Quests[101].title = "First quest"
+    ns.Quests[101].sourceQuestSingle = { 103 }
+    ns.Quests[102] = { title = "Follow-up quest", sourceQuestSingle = { 101 } }
+    ns.Quests[104] = { title = "First quest", sourceQuestSingle = { 101 } }
+    ns.Quests[103] = { title = "Earlier quest" }
+    local justified, gameJustified = {}, 0
+    for i = 1, 60 do
+        _G["ForeverQuestPinsGamepadTooltipTextLeft" .. i] = {
+            SetJustifyH = function(_, value) justified[#justified + 1] = value end,
+        }
+        _G["GameTooltipTextLeft" .. i] = {
+            SetJustifyH = function() gameJustified = gameJustified + 1 end,
+        }
+    end
+    ns.GetQuestTitle = function(id) return ns.Quests[id] and ns.Quests[id].title end
+    C_QuestLog.GetAllCompletedQuestIDs = function() return { 103 } end
+    assert(loadfile("QuestChain.lua"))("ForeverQuestPins", ns)
+    local shiftHeld = false
+    IsShiftKeyDown = function() return shiftHeld end
+    ns.MapPins:Refresh("chain")
+
+    pin.scripts.OnEnter(pin)
+    assert(tooltipHas("Hold Shift to see the quest chain."))
+    assert(not tooltipHas("Quest chain:"))
+
+    ns.GetOption = function(key)
+        if key == "showQuestChain" then return false end
+        return options[key]
+    end
+    shiftHeld = true
+    pin.scripts.OnEnter(pin)
+    assert(not tooltipHas("Quest chain:") and not tooltipHas("Hold Shift to see the quest chain."),
+        "the option turns the chain and its hint off")
+    ns.GetOption = function(key) return options[key] end
+
+    shiftHeld = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(tooltipHas("Quest chain:") and tooltipHas("    Follow-up quest"),
+        "follow-ups sit one level under the hovered quest")
+    assert(tooltipHas("Requires one of:") and tooltipHas("  Earlier quest"))
+    assert(not tooltipHas("Hold Shift to see the quest chain."))
+    assert(tooltipHas("Shift-click to hide this marker."), "the hide hint survives the expansion")
+    local titled, hoveredColor = 0, nil
+    for i, line in ipairs(tooltipLines) do
+        if line == "First quest" then
+            hoveredColor = tooltipColors[i]
+        end
+        if line:find("First quest", 1, true) then
+            titled = titled + 1
+        end
+    end
+    assert(titled == 2, "the hovered quest is the title and one chain line, with no duplicate IDs")
+    assert(hoveredColor and hoveredColor[1] == 1 and hoveredColor[3] == 0,
+        "the hovered quest's chain line is yellow")
+    assert(justified[#justified] == "LEFT", "the expanded tooltip is left-aligned")
+    assert(gameJustified == 0, "the game's own tooltip text is never re-aligned")
+
+    ForeverQuestPinsMapPinMixin.OnMouseLeave(pin)
+
+    pin.scripts.OnEnter(pin)
+    shiftHeld = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(not tooltipHas("Quest chain:"))
+    assert(tooltipHas("Hold Shift to see the quest chain."))
+    assert(gameJustified == 0, "the game's own tooltip text is never re-aligned")
+
+    ns.Quests[102].title = "First quest"
+    shiftHeld = true
+    pin.scripts.OnEnter(pin)
+    assert(not tooltipHas("Quest chain:") and not tooltipHas("  (more quests not shown)"),
+        "a quest whose only follow-ups share its title gets no chain section")
+    assert(not tooltipHas("Hold Shift to see the quest chain."),
+        "the hint is not offered when the chain has nothing to list")
 end
 
 local name = assert(os.getenv("FQP_LUA_CASE"), "FQP_LUA_CASE is required")
