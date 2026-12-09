@@ -38,7 +38,7 @@ func RenderNews(changelog string) (string, error) {
 			}
 			version, entries = heading[1], nil
 		} else if version != "" && strings.HasPrefix(line, "- ") {
-			entry := strings.TrimPrefix(line, "- ")
+			entry := strings.TrimSuffix(strings.TrimPrefix(line, "- "), "\r")
 			if !strings.HasPrefix(entry, "Update the QuestieDB Forever artifact ") && !newsCount.MatchString(entry) {
 				entries = append(entries, entry)
 			}

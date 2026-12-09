@@ -1329,17 +1329,55 @@ local function AddChainQuest(tooltip, questID, indent)
     tooltip:AddLine(string.rep("  ", math.min(indent, 8)) .. ChainTitle(questID), r, g, b)
 end
 
-local CHAIN_LINE_LIMIT = 25
+local CHAIN_LINE_LIMIT = 30
+
+-- Collects the listable lines for one quest: the quests it needs, then the
+-- quests that follow. Entries whose title is already on the tooltip are
+-- dropped, so another ID of the same repeatable quest is not listed twice.
+-- Returns nil when nothing is left to show.
+local function ChainSections(chain, questID, shownTitles)
+    local sections = {}
+    local function Add(label, ids, indents, isChain)
+        if not ids then
+            return
+        end
+        local entries = {}
+        for i = 1, #ids do
+            local title = ChainTitle(ids[i])
+            if not shownTitles[title] then
+                shownTitles[title] = true
+                entries[#entries + 1] = { id = ids[i], indent = indents and indents[i] or 1 }
+            end
+        end
+        if #entries > 0 then
+            sections[#sections + 1] = { label = label, entries = entries, isChain = isChain }
+        end
+    end
+    local required, optional = chain.Prerequisites(questID)
+    Add(L["Requires:"], required)
+    Add(L["Requires one of:"], optional)
+    local after, cut = chain.After(questID)
+    if #after > 0 then
+        local ids, indents = {}, {}
+        for i = 1, #after do
+            ids[i], indents[i] = after[i].id, after[i].indent + 1
+        end
+        Add(L["Quest chain:"], ids, indents, true)
+    end
+    if #sections == 0 then
+        return nil
+    end
+    return sections, cut
+end
 
 -- Lists each quest's prerequisites and the chain that follows it, within
--- CHAIN_LINE_LIMIT lines across every quest on the pin. Returns whether any
--- quest has a chain.
+-- CHAIN_LINE_LIMIT lines across every quest on the pin. Returns whether the
+-- expanded tooltip has anything to add.
 local function AddQuestChains(tooltip, quests, expanded)
     local chain = ns.QuestChain
     if not chain then
         return false
     end
-    local hasChain, linesLeft = false, CHAIN_LINE_LIMIT
     local shownTitles = {}
     for i = 1, #quests do
         local title = ns.GetQuestTitle(quests[i].id, true)
@@ -1347,81 +1385,53 @@ local function AddQuestChains(tooltip, quests, expanded)
             shownTitles[title] = true
         end
     end
+    local linesLeft, hasContent = CHAIN_LINE_LIMIT, false
     for i = 1, #quests do
         local questID = quests[i].id
-        if chain.HasChain(questID) then
-            hasChain = true
+        local sections, cut = ChainSections(chain, questID, shownTitles)
+        if sections then
+            hasContent = true
             if expanded and linesLeft > 0 then
                 tooltip:AddLine(" ")
                 -- On a stacked pin the hovered quest heads its block in
                 -- yellow and carries the level, since there is no other
                 -- header. A single-quest pin names it inside the chain instead.
-                local text
                 if #quests > 1 then
-                    text = PinQuestLine(quests[i], false)
+                    tooltip:AddLine(PinQuestLine(quests[i], false) or ChainTitle(questID), 1, 0.82, 0)
                 end
-                if text then
-                    tooltip:AddLine(text, 1, 0.82, 0)
-                end
-                local function AddSection(label, ids, indents, head)
-                    if not ids or #ids == 0 or linesLeft <= 0 then
-                        return 0
-                    end
-                    local listed = {}
-                    for i = 1, #ids do
-                        local title = ChainTitle(ids[i])
-                        if not shownTitles[title] then
-                            shownTitles[title] = true
-                            listed[#listed + 1] = { ids[i], indents and indents[i] or 1 }
-                            if #listed == linesLeft then
-                                break
-                            end
-                        end
-                    end
-                    if #listed == 0 then
-                        return 0
-                    end
-                    if label then
-                        tooltip:AddLine(label, 0.62, 0.62, 0.62)
-                    end
-                    if head then
-                        head()
-                    end
-                    for i = 1, #listed do
-                        AddChainQuest(tooltip, listed[i][1], listed[i][2])
-                    end
-                    linesLeft = linesLeft - #listed
-                    return #listed
-                end
-                local required, optional = chain.Prerequisites(questID)
-                AddSection(L["Requires:"], required)
-                AddSection(L["Requires one of:"], optional)
-                local after, cut = chain.After(questID)
-                if #after > 0 and linesLeft > 0 then
-                    local ids, depths = {}, {}
-                    for i = 1, #after do
-                        ids[i], depths[i] = after[i].id, after[i].indent + 1
-                    end
-                    local shown = AddSection(nil, ids, depths, function()
-                        tooltip:AddLine(L["Quest chain:"], 0.62, 0.62, 0.62)
-                        if #quests == 1 then
+                local more = false
+                for s = 1, #sections do
+                    local section = sections[s]
+                    local shown = math.min(#section.entries, linesLeft)
+                    if shown > 0 then
+                        tooltip:AddLine(section.label, 0.62, 0.62, 0.62)
+                        if section.isChain and #quests == 1 then
                             tooltip:AddLine(ChainTitle(questID), 1, 0.82, 0)
                         end
-                    end)
-                    if cut or (shown < #after and linesLeft <= 0) then
-                        tooltip:AddLine(L["  (more quests not shown)"], 0.62, 0.62, 0.62)
+                        for e = 1, shown do
+                            AddChainQuest(tooltip, section.entries[e].id, section.entries[e].indent)
+                        end
+                        linesLeft = linesLeft - shown
+                        if shown < #section.entries or (section.isChain and cut) then
+                            more = true
+                        end
+                    elseif section.isChain and cut then
+                        more = true
                     end
+                end
+                if more then
+                    tooltip:AddLine(L["  (more quests not shown)"], 0.62, 0.62, 0.62)
                 end
             end
         end
     end
-    return hasChain
+    return hasContent
 end
 
 -- The game's tooltip centres its lines, which hides the indentation of
 -- deeper chain quests. The chain therefore renders on the addon's own
 -- tooltip, whose text is the only text this addon re-aligns.
-local leftAlignedLines = 0
+local privateTooltipAligned = false
 
 local function SetTooltipJustify(tooltip, justify)
     local prefix = tooltip:GetName() .. "TextLeft"
@@ -1559,8 +1569,8 @@ local function ShowTooltip(pin, tooltip)
     tooltip:Show()
     -- Only undo the alignment after the chain set it, so controller hover,
     -- which never shows the chain, leaves the tooltip alone.
-    if tooltip == gamepadTooltip and (expanded or leftAlignedLines == 1) then
-        leftAlignedLines = expanded and 1 or 0
+    if tooltip == gamepadTooltip and (expanded or privateTooltipAligned) then
+        privateTooltipAligned = expanded
         SetTooltipJustify(tooltip, expanded and "LEFT" or "CENTER")
     end
 end

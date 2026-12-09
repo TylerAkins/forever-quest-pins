@@ -19,6 +19,7 @@ It adds quest-start markers to the world map, quest icons to NPC nameplates, and
 - Adds **Quest Finder** with tabs for breadcrumbs, available zone quests, and dungeon quests with their pre-quest chains. It shows per-zone Loremaster progress, filters by search text, and sets Blizzard map pins from any zone. Right-click a quest row to open its Wowhead Forever URL.
 - Tracks a quest start with Blizzard map pins or TomTom when you click a marker.
 - Groups nearby spawn points into one marker. Hover to see the count and every location.
+- Hold Shift over a marker to see the quests it needs and the chain that follows. Turn it off in the map menu or settings.
 - Hides a marker for the current character with Shift-click. Restore it in settings or with `/fqp unhide`.
 - Filters by level range, repeatable quests, item drops, collectible library books (off by default), seasonal events, and AQ war effort. Turning book quests on includes their pins, tooltips, nameplate icons, and auto-accept.
 - Auto-accepts and auto-turns in quests when you talk to NPCs. Hold Shift to skip once.

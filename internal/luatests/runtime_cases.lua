@@ -7847,8 +7847,6 @@ cases["quest_chain.follow_ups_come_from_both_prerequisite_lists"] = function()
     required, optional = chain.Prerequisites(3)
     assert(required == nil)
     assert(table.concat(optional, ",") == "1", "breadcrumbs are not shown as required")
-    assert(chain.HasChain(4) and chain.HasChain(2))
-    assert(chain.HasChain(1), "a quest with follow-ups has a chain even without prerequisites")
 end
 
 cases["quest_chain.long_and_cyclic_chains_stay_bounded"] = function()
@@ -7856,9 +7854,17 @@ cases["quest_chain.long_and_cyclic_chains_stay_bounded"] = function()
     for step = 1, 12 do
         quests[step] = { sourceQuestSingle = { step - 1 } }
     end
-    for id = 100, 129 do
+    for id = 100, 130 do
         quests[id] = { sourceQuestSingle = { 50 }, title = "wide" }
     end
+    for step = 200, 234 do
+        quests[step] = { sourceQuestSingle = { step - 1 }, title = "deep " .. step }
+    end
+    for id = 300, 329 do
+        quests[id] = { sourceQuestSingle = { 60 }, title = "exact " .. id }
+    end
+    quests[199] = {}
+    quests[60] = {}
     quests[50] = {}
     quests[20] = { sourceQuestSingle = { 21 } }
     quests[21] = { sourceQuestSingle = { 20 } }
@@ -7872,6 +7878,12 @@ cases["quest_chain.long_and_cyclic_chains_stay_bounded"] = function()
     local wide, wideCut = chain.After(50)
     assert(#wide == 30 and wide[1].id == 100 and wide[30].id == 129 and wideCut,
         "a wide chain is cut at 30 and reports it")
+    local complete, completeCut = chain.After(60)
+    assert(#complete == 30 and not completeCut,
+        "a chain of exactly the limit is not reported as cut")
+    local beyond, beyondCut = chain.After(199)
+    assert(#beyond == 30 and beyond[#beyond].id == 229 and beyondCut,
+        "a chain deeper than the limit reports the quests it left out")
     assert(#chain.After(20) == 1 and #chain.After(21) == 1, "a cycle does not repeat quests")
 end
 
@@ -7948,6 +7960,8 @@ cases["map_pins_runtime.shift_expands_the_quest_chain_tooltip"] = function()
     pin.scripts.OnEnter(pin)
     assert(not tooltipHas("Quest chain:") and not tooltipHas("  (more quests not shown)"),
         "a quest whose only follow-ups share its title gets no chain section")
+    assert(not tooltipHas("Hold Shift to see the quest chain."),
+        "the hint is not offered when the chain has nothing to list")
 end
 
 local name = assert(os.getenv("FQP_LUA_CASE"), "FQP_LUA_CASE is required")

@@ -18,6 +18,17 @@ func TestNewsSkipsDatabaseOnlyReleases(t *testing.T) {
 	}
 }
 
+func TestNewsStripsCarriageReturns(t *testing.T) {
+	changelog := "## 1.5.0 - today\r\n\r\n- Hold Shift over a marker.\r\n"
+	got, err := RenderNews(changelog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"Hold Shift over a marker.",`) {
+		t.Fatalf("carriage return leaked into news: %s", got)
+	}
+}
+
 func TestGeneratedNewsMatchesChangelog(t *testing.T) {
 	root := filepath.Join("..", "..")
 	changelog, err := os.ReadFile(filepath.Join(root, "CHANGELOG.md"))

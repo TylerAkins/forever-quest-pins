@@ -54,11 +54,23 @@ function ns.QuestChain.Prerequisites(questID)
     return ListedQuests(data.sourceQuestGroup), ListedQuests(data.sourceQuestSingle, true)
 end
 
+--- Whether any follow-up of these quests is still unseen.
+local function HasUnseenFollowUps(questIDs, seen)
+    for _, id in ipairs(questIDs) do
+        for followUpID in pairs(followUps[id] or NO_FOLLOW_UPS) do
+            if not seen[followUpID] then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- Every quest that follows this one in a chain, nearest first. Each entry
 --- is { id = questID, indent = levels to indent }. Indent only grows at a
---- fork, so a straight chain reads as a flat list. Long or wide chains are
---- cut at MAX_DEPTH or MAX_QUESTS. The second result is true when the list
---- was cut.
+--- fork, so a straight chain reads as a flat list. The list stops at
+--- MAX_QUESTS and MAX_DEPTH. The second result is true when quests were left
+--- out.
 function ns.QuestChain.After(questID)
     local seen = { [questID] = true }
     local indent = { [questID] = 0 }
@@ -88,31 +100,23 @@ function ns.QuestChain.After(questID)
         end
         table.sort(nextLevel)
         for _, id in ipairs(nextLevel) do
+            if #result >= MAX_QUESTS then
+                cut = true
+                break
+            end
             local parent = parentOf[id]
             local steps = indent[parent] + (#children[parent] > 1 and 1 or 0)
             indent[id] = steps
             result[#result + 1] = { id = id, indent = steps }
         end
-        if #result >= MAX_QUESTS then
-            cut = true
+        if cut then
             break
         end
         if depth == MAX_DEPTH then
-            cut = true
+            cut = HasUnseenFollowUps(nextLevel, seen)
         end
         level = nextLevel
-    end
-    for i = #result, MAX_QUESTS + 1, -1 do
-        result[i] = nil
     end
     return result, cut
 end
 
---- Whether the expanded tooltip has anything to show for this quest.
-function ns.QuestChain.HasChain(questID)
-    if followUps[questID] then
-        return true
-    end
-    local required, optional = ns.QuestChain.Prerequisites(questID)
-    return required ~= nil or optional ~= nil
-end
