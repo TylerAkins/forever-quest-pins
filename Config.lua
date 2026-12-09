@@ -22,6 +22,7 @@ ns.defaults = {
     showBooks = false,
     showBookIcon = false,
     showSpawnClusters = true,
+    showQuestChain = true,
     highlightNewQuests = false,
     showSeasonal = false,
     showWarEffort = false,
@@ -62,6 +63,7 @@ local pinCategoryOptions = {
     showRepeatable = true,
     showBooks = true,
     showBookIcon = true,
+    showQuestChain = true,
 }
 local MIRROR_CVAR = "ForeverQuestPinsSettings"
 local TRIVIAL_GAP_MIN, TRIVIAL_GAP_MAX = 3, 15
@@ -684,6 +686,7 @@ local WORLD_MAP_FILTERS = {
     { "showWarEffortAlways", L["Always show AQ war effort pins"] },
     { "showRepeatable", L["Repeatable quest"] },
     { "showBooks", L["Collectible book quest"] },
+    { "showQuestChain", L["Quest chain in pin tooltips"] },
     { "enablePinTracking", L["Click pins to track quest starts"] },
 }
 
@@ -1102,6 +1105,7 @@ function ns.PrintSettingsDebug()
         "showBooks",
         "showBookIcon",
         "showSpawnClusters",
+        "showQuestChain",
         "highlightNewQuests",
         "showSeasonal",
         "showPvP",
@@ -1876,13 +1880,21 @@ local function BuildMapPinsSettings(panel)
     )
     spawnClusters:SetPoint("TOPLEFT", bookIcon, "BOTTOMLEFT", 0, 0)
 
+    local questChain = CreateOptionCheckbox(
+        self,
+        "showQuestChain",
+        L["Quest chain in pin tooltips"],
+        L["Hold Shift while hovering a quest pin to see its prerequisites and the quests that follow it."]
+    )
+    questChain:SetPoint("TOPLEFT", spawnClusters, "BOTTOMLEFT", 0, 0)
+
     local highlightNew = CreateOptionCheckbox(
         self,
         "highlightNewQuests",
         L["Show tint for quests new in WoW Forever"],
         L["Yellow start markers for quests that were not in original Classic get the Forever yellow-to-blue gradient."]
     )
-    highlightNew:SetPoint("TOPLEFT", spawnClusters, "BOTTOMLEFT", 0, 0)
+    highlightNew:SetPoint("TOPLEFT", questChain, "BOTTOMLEFT", 0, 0)
 
     local trivial = CreateOptionCheckbox(
         self,

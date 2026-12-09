@@ -18,6 +18,7 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Eligibility.lua` | Completion, log, source quests, NPC-offered quests |
 | `Events.lua` | Holiday windows and AQ war effort phase state from checked-in policy |
 | `MapPins.lua` | World-map start pins |
+| `QuestChain.lua` | Prerequisite and follow-up lookups for the Shift-expanded pin tooltip, built from the quest records' source quest lists |
 | `Nameplates.lua` | Quest start, turn-in, and objective icons on NPC nameplates |
 | `Waypoints.lua` | Optional Blizzard / TomTom navigation and selected quest lifecycle |
 | `QuestItemKeybind.lua` | Keybind that uses the special item on the tracked quest |

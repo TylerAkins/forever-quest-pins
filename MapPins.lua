@@ -896,6 +896,15 @@ HideGamepadTooltip = function()
     gamepadTooltipPin = nil
 end
 
+-- The quest chain needs the private tooltip so the game's own tooltip is
+-- never re-aligned. It is the same tooltip controller hover already uses.
+local function HoverTooltip()
+    if not IsGamepadUIEnabled() and IsShiftKeyDown and IsShiftKeyDown() then
+        return GetGamepadTooltip()
+    end
+    return GameTooltip
+end
+
 -- Dots live on the clipped map pin frame above the map but below tooltips.
 -- Parenting them there keeps a spawn cloud from painting outside the visible
 -- map while OpenMap is zoomed or panned; their positions stay in screen units.
@@ -1302,6 +1311,129 @@ local function SyncPinClicks()
     end
 end
 
+-- Chain lines come from the QuestieDB title so a long chain does not ask
+-- the client to load every quest in it.
+local function ChainTitle(questID)
+    return ns.GetQuestTitle(questID, true)
+        or L["Quest %d (title unavailable)"]:format(questID)
+end
+
+local function AddChainQuest(tooltip, questID, indent)
+    local r, g, b = 1, 1, 1
+    if ns.IsQuestFlaggedCompleted and ns.IsQuestFlaggedCompleted(questID) then
+        r, g, b = 0.62, 0.62, 0.62
+    elseif ns.IsOnQuest and ns.IsOnQuest(questID) then
+        r, g, b = 1, 0.82, 0
+    end
+    -- Deeper steps stop indenting once the chain is long, so the lines fit.
+    tooltip:AddLine(string.rep("  ", math.min(indent, 8)) .. ChainTitle(questID), r, g, b)
+end
+
+local CHAIN_LINE_LIMIT = 25
+
+-- Lists each quest's prerequisites and the chain that follows it, within
+-- CHAIN_LINE_LIMIT lines across every quest on the pin. Returns whether any
+-- quest has a chain.
+local function AddQuestChains(tooltip, quests, expanded)
+    local chain = ns.QuestChain
+    if not chain then
+        return false
+    end
+    local hasChain, linesLeft = false, CHAIN_LINE_LIMIT
+    local shownTitles = {}
+    for i = 1, #quests do
+        local title = ns.GetQuestTitle(quests[i].id, true)
+        if title then
+            shownTitles[title] = true
+        end
+    end
+    for i = 1, #quests do
+        local questID = quests[i].id
+        if chain.HasChain(questID) then
+            hasChain = true
+            if expanded and linesLeft > 0 then
+                tooltip:AddLine(" ")
+                -- On a stacked pin the hovered quest heads its block in
+                -- yellow and carries the level, since there is no other
+                -- header. A single-quest pin names it inside the chain instead.
+                local text
+                if #quests > 1 then
+                    text = PinQuestLine(quests[i], false)
+                end
+                if text then
+                    tooltip:AddLine(text, 1, 0.82, 0)
+                end
+                local function AddSection(label, ids, indents, head)
+                    if not ids or #ids == 0 or linesLeft <= 0 then
+                        return 0
+                    end
+                    local listed = {}
+                    for i = 1, #ids do
+                        local title = ChainTitle(ids[i])
+                        if not shownTitles[title] then
+                            shownTitles[title] = true
+                            listed[#listed + 1] = { ids[i], indents and indents[i] or 1 }
+                            if #listed == linesLeft then
+                                break
+                            end
+                        end
+                    end
+                    if #listed == 0 then
+                        return 0
+                    end
+                    if label then
+                        tooltip:AddLine(label, 0.62, 0.62, 0.62)
+                    end
+                    if head then
+                        head()
+                    end
+                    for i = 1, #listed do
+                        AddChainQuest(tooltip, listed[i][1], listed[i][2])
+                    end
+                    linesLeft = linesLeft - #listed
+                    return #listed
+                end
+                local required, optional = chain.Prerequisites(questID)
+                AddSection(L["Requires:"], required)
+                AddSection(L["Requires one of:"], optional)
+                local after, cut = chain.After(questID)
+                if #after > 0 and linesLeft > 0 then
+                    local ids, depths = {}, {}
+                    for i = 1, #after do
+                        ids[i], depths[i] = after[i].id, after[i].indent + 1
+                    end
+                    local shown = AddSection(nil, ids, depths, function()
+                        tooltip:AddLine(L["Quest chain:"], 0.62, 0.62, 0.62)
+                        if #quests == 1 then
+                            tooltip:AddLine(ChainTitle(questID), 1, 0.82, 0)
+                        end
+                    end)
+                    if cut or (shown < #after and linesLeft <= 0) then
+                        tooltip:AddLine(L["  (more quests not shown)"], 0.62, 0.62, 0.62)
+                    end
+                end
+            end
+        end
+    end
+    return hasChain
+end
+
+-- The game's tooltip centres its lines, which hides the indentation of
+-- deeper chain quests. The chain therefore renders on the addon's own
+-- tooltip, whose text is the only text this addon re-aligns.
+local leftAlignedLines = 0
+
+local function SetTooltipJustify(tooltip, justify)
+    local prefix = tooltip:GetName() .. "TextLeft"
+    for i = 1, 60 do
+        local text = _G[prefix .. i]
+        if not text then
+            return
+        end
+        text:SetJustifyH(justify)
+    end
+end
+
 local function ShowTooltip(pin, tooltip)
     if not pin.questID and not (pin.quests and pin.quests[1]) then
         return
@@ -1369,6 +1501,13 @@ local function ShowTooltip(pin, tooltip)
     if pin.spawnCount and pin.spawnCount > 1 then
         tooltip:AddLine((L["%d possible spawn locations"]):format(pin.spawnCount), 0.8, 0.8, 0.8)
     end
+    -- Controller UI has no Shift key, so its tooltip shows neither the chain
+    -- nor the hint.
+    local showChain = not IsGamepadUIEnabled() and ns.GetOption("showQuestChain") ~= false
+    local expanded = showChain and (IsShiftKeyDown and IsShiftKeyDown() or false)
+    if showChain and AddQuestChains(tooltip, quests, expanded) and not expanded then
+        tooltip:AddLine(L["Hold Shift to see the quest chain."], 0.7, 0.7, 0.7)
+    end
     if debugOn then
         tooltip:AddLine(" ")
         tooltip:AddLine("Debug", 0.4, 0.8, 1)
@@ -1418,6 +1557,12 @@ local function ShowTooltip(pin, tooltip)
     end
     tooltip:AddLine(L["Shift-click to hide this marker."], 0.7, 0.7, 0.7)
     tooltip:Show()
+    -- Only undo the alignment after the chain set it, so controller hover,
+    -- which never shows the chain, leaves the tooltip alone.
+    if tooltip == gamepadTooltip and (expanded or leftAlignedLines == 1) then
+        leftAlignedLines = expanded and 1 or 0
+        SetTooltipJustify(tooltip, expanded and "LEFT" or "CENTER")
+    end
 end
 
 local function FindPinAtCursor(cursorX, cursorY, normalized)
@@ -1564,6 +1709,7 @@ local function HidePinQuests(pin)
     end
     HideSpawnCloud()
     GameTooltip:Hide()
+    HideGamepadTooltip()
     if count > 0 then
         -- Refresh is deferred in combat; hide now so the marker cannot be clicked again.
         pin:Hide()
@@ -1600,14 +1746,14 @@ function MapPins:OnTitleLoaded(questID)
         return
     end
     if hoveredPin.questID == questID then
-        ShowTooltip(hoveredPin, IsGamepadUIEnabled() and GetGamepadTooltip() or GameTooltip)
+        ShowTooltip(hoveredPin, HoverTooltip())
         return
     end
     local quests = hoveredPin.quests
     if quests then
         for i = 1, #quests do
             if quests[i].id == questID then
-                ShowTooltip(hoveredPin, IsGamepadUIEnabled() and GetGamepadTooltip() or GameTooltip)
+                ShowTooltip(hoveredPin, HoverTooltip())
                 return
             end
         end
@@ -1851,7 +1997,7 @@ function ForeverQuestPinsMapPinMixin:OnMouseEnter()
         -- its shared tooltip in Gamepad UI. Defer all hover to our private tooltip.
         return
     end
-    ShowTooltip(self)
+    ShowTooltip(self, HoverTooltip())
 end
 
 function ForeverQuestPinsMapPinMixin:OnMouseLeave()
@@ -1863,6 +2009,7 @@ function ForeverQuestPinsMapPinMixin:OnMouseLeave()
     end
     HideSpawnCloud()
     GameTooltip:Hide()
+    HideGamepadTooltip()
 end
 
 local function SameSpot(ax, ay, bx, by)
@@ -2856,6 +3003,15 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
     if shiftDown ~= shiftClickArmed then
         shiftClickArmed = shiftDown
         SyncPinClicks()
+        if hoveredPin and not IsGamepadUIEnabled() then
+            local tooltip = HoverTooltip()
+            ShowTooltip(hoveredPin, tooltip)
+            if tooltip == gamepadTooltip then
+                GameTooltip:Hide()
+            else
+                HideGamepadTooltip()
+            end
+        end
     end
     local sizeChanged = MapSizeChanged()
     if sizeChanged then

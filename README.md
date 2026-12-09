@@ -35,6 +35,7 @@ TomTom is an optional waypoint provider. The default is **Blizzard Map Pins**.
 - Nearby spawn points for one quest group share one pin (up to six per quest). Hover to see the spawn count in the tooltip and every spawn location on the map. Turn off **Show spawn clusters** to show one pin per quest instead
 - Overlapping starts on the same spot stack into one pin
 - **Shift-click** a pin to hide it (every quest on a stacked pin) for the current character; restore with **Reset hidden quest pins** in settings or `/fqp unhide`
+- Hold **Shift** while hovering a pin to see the quest's prerequisites and the chain of quests that follow it. Completed quests are grey and quests in your log are yellow
 - Adjustable level range with one two-handle slider: hide quests below you and quests above you (default hides quests 9+ levels below and shows all levels above)
 - Optional auto-accept and auto-turn-in when talking to NPCs (off by default; hold **Shift** to skip once)
 - Warn when you accept a quest whose breadcrumb quest you skipped. The dialog can set a waypoint to the breadcrumb, abandon the quest you just accepted, or ignore the warning (on by default). **Abandon Quest** selects the quest in your log from addon code, so using it can make the map report a blocked action in combat until you reload.
@@ -78,6 +79,7 @@ Escape > Options > AddOns > **Forever Quest Pins**, the world map's tracking men
 | Show collectible book quest pins | Off |
 | Show book icon for book quest pins | Off (book-only pins use the bundled book icon when on) |
 | Show spawn clusters | On (group nearby spawns into one pin; off shows one pin per quest) |
+| Quest chain in pin tooltips | On (hold Shift over a pin to see its prerequisites and the quests that follow it) |
 | Show tint for quests new in WoW Forever | Off (turn on to tint yellow start markers with the Forever yellow-to-blue gradient for quests not in original Classic) |
 | Show seasonal / holiday quest pins | Off (when on, pins appear only while the event is live; Darkmoon Faire stays hidden) |
 | Show normal quest start pins | On |
