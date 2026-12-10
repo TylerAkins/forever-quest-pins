@@ -21,15 +21,24 @@ local function QuestieDataFixture(options)
     local dungeons = options.dungeons or {
         [1581] = { "The Deadmines", {}, 40, { { 40, 42.5, 71.7 } } },
     }
-    LibQuestieDB = {
-        contractVersion = options.contract or 5,
+    local quests = options.quests or {}
+    local npcs = options.npcs or {}
+    local objects = options.objects or {}
+    local items = options.items or {}
+    local function getter(source, field)
+        return function(id)
+            return source[id] and source[id][field]
+        end
+    end
+    local library = {
+        contractVersion = options.contract or 6,
         minSupportedContract = 1,
         flavor = { name = options.flavor or "Forever" },
         RequireContract = function(required)
             if options.requireContract then
                 return options.requireContract(required)
             end
-            return required <= (options.contract or 5)
+            return required <= (options.contract or 6)
         end,
         Support = {
             Get = function(name)
@@ -45,60 +54,70 @@ local function QuestieDataFixture(options)
                 }
             end,
         },
-    }
-    local quests = options.quests or {}
-    local npcs = options.npcs or {}
-    local objects = options.objects or {}
-    local items = options.items or {}
-    local function getter(source, field)
-        return function(id)
-            return source[id] and source[id][field]
-        end
-    end
-    QuestDB = {
-        GetAllIds = function()
-            local ids = {}
-            for id in pairs(quests) do ids[#ids + 1] = id end
-            table.sort(ids)
-            return ids
-        end,
-        name = getter(quests, "name"),
-        requiredLevel = getter(quests, "requiredLevel"),
-        requiredRaces = getter(quests, "requiredRaces"),
-        requiredClasses = getter(quests, "requiredClasses"),
-        zoneOrSort = getter(quests, "zoneOrSort"),
-        specialFlags = getter(quests, "specialFlags"),
-        questFlags = getter(quests, "questFlags"),
-        breadcrumbForQuestId = getter(quests, "breadcrumbForQuestId"),
-        startedBy = getter(quests, "startedBy"),
-        finishedBy = getter(quests, "finishedBy"),
-        preQuestGroup = getter(quests, "preQuestGroup"),
-        preQuestSingle = getter(quests, "preQuestSingle"),
-        breadcrumbs = getter(quests, "breadcrumbs"),
-        exclusiveTo = getter(quests, "exclusiveTo"),
-        requiredSkill = getter(quests, "requiredSkill"),
+        Quest = {
+            GetAllIds = function()
+                local ids = {}
+                for id in pairs(quests) do ids[#ids + 1] = id end
+                table.sort(ids)
+                return ids
+            end,
+            name = getter(quests, "name"),
+            requiredLevel = getter(quests, "requiredLevel"),
+            requiredRaces = getter(quests, "requiredRaces"),
+            requiredClasses = getter(quests, "requiredClasses"),
+            zoneOrSort = getter(quests, "zoneOrSort"),
+            specialFlags = getter(quests, "specialFlags"),
+            questFlags = getter(quests, "questFlags"),
+            breadcrumbForQuestId = getter(quests, "breadcrumbForQuestId"),
+            startedBy = getter(quests, "startedBy"),
+            finishedBy = getter(quests, "finishedBy"),
+            preQuestGroup = getter(quests, "preQuestGroup"),
+            preQuestSingle = getter(quests, "preQuestSingle"),
+            breadcrumbs = getter(quests, "breadcrumbs"),
+            exclusiveTo = getter(quests, "exclusiveTo"),
+            requiredSkill = getter(quests, "requiredSkill"),
+        },
+        Npc = {
+            Exists = function(id) return npcs[id] ~= nil end,
+            spawns = getter(npcs, "spawns"),
+            waypoints = getter(npcs, "waypoints"),
+        },
+        Object = {
+            Exists = function(id) return objects[id] ~= nil end,
+            spawns = getter(objects, "spawns"),
+            waypoints = getter(objects, "waypoints"),
+        },
+        Item = {
+            Exists = function(id) return items[id] ~= nil end,
+            npcDrops = getter(items, "npcDrops"),
+            objectDrops = getter(items, "objectDrops"),
+        },
     }
     for key, fn in pairs(options.questDBOverrides or {}) do
-        QuestDB[key] = fn
+        library.Quest[key] = fn
     end
-    NpcDB = {
-        Exists = function(id) return npcs[id] ~= nil end,
-        spawns = getter(npcs, "spawns"),
-        waypoints = getter(npcs, "waypoints"),
-    }
-    ObjectDB = {
-        Exists = function(id) return objects[id] ~= nil end,
-        spawns = getter(objects, "spawns"),
-        waypoints = getter(objects, "waypoints"),
-    }
-    ItemDB = {
-        Exists = function(id) return items[id] ~= nil end,
-        npcDrops = getter(items, "npcDrops"),
-        objectDrops = getter(items, "objectDrops"),
-    }
+    local function getLibQuestieDB(contract, addonName)
+        assert(contract == 6, "the adapter must ask for contract 6")
+        assert(addonName == "ForeverQuestPins", "the adapter must name itself")
+        if options.getLibQuestieDB then
+            return options.getLibQuestieDB(contract, addonName, library)
+        end
+        return library
+    end
+    if options.legacyLibrary then
+        GetLibQuestieDB = nil
+        LibQuestieDB = library
+    else
+        GetLibQuestieDB = getLibQuestieDB
+        LibQuestieDB = setmetatable({}, {
+            __index = function()
+                error("the adapter must not read the legacy LibQuestieDB global")
+            end,
+        })
+    end
     C_AddOns = {
         GetAddOnMetadata = function(_, key)
-            if key == "Version" then return "1.1.7" end
+            if key == "Version" then return options.questieDBVersion or "1.1.12" end
             if key == "X-BUILD-COMMIT" then return "fixture" end
             return nil
         end,
@@ -7325,6 +7344,7 @@ cases["questiedata_runtime.builds_records_and_map_index"] = function()
         },
     })
     assert(not ns.QuestieDBError, ns.QuestieDBError)
+    assert(ns.LibQuestieDB and ns.LibQuestieDB.Quest, "later files must get the library through ns")
     local record = assert(ns.Quests[1])
     assert(record.title == "A Test Quest")
     assert(record.minLevel == 10)
@@ -7367,6 +7387,23 @@ cases["questiedata_runtime.item_start_uses_drop_spawn"] = function()
     assert(record.startsFromItem == true)
     assert(record.mapID == 1436 and record.x == 40 and record.y == 50)
     assert(record.qg == nil and record.qgs == nil)
+end
+
+cases["questiedata_runtime.object_start_uses_object_spawn"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [21] = QuestieQuest({
+                startedBy = { {}, { 700 }, {} },
+                finishedBy = { {}, {} },
+            }),
+        },
+        objects = {
+            [700] = { spawns = { [1429] = { { 60, 70 } } }, waypoints = {} },
+        },
+    })
+    assert(not ns.QuestieDBError, ns.QuestieDBError)
+    local record = assert(ns.Quests[21])
+    assert(record.mapID == 1429 and record.x == 60 and record.y == 70)
 end
 
 cases["questiedata_runtime.dungeon_spawn_uses_entrance"] = function()
@@ -7543,15 +7580,65 @@ cases["questiedata_runtime.instance_and_pvp_derivation"] = function()
     assert(ns.Quests[12].isWarEffort == true, "war effort sort")
 end
 
+cases["questiedata_runtime.getlibquestiedb_receives_contract_6_and_addon_name"] = function()
+    local receivedContract, receivedName
+    local ns = QuestieDataFixture({
+        getLibQuestieDB = function(contract, addonName, library)
+            receivedContract, receivedName = contract, addonName
+            return library
+        end,
+        requireContract = function()
+            error("RequireContract must not run when GetLibQuestieDB succeeds")
+        end,
+        quests = { [1] = QuestieQuest() },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 50, 60 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 51, 61 } } }, waypoints = {} },
+        },
+    })
+    assert(receivedContract == 6)
+    assert(receivedName == "ForeverQuestPins")
+    assert(ns.Quests[1] and ns.Quests[1].mapID == 1429)
+end
+
+cases["questiedata_runtime.legacy_libquestiedb_global_builds_the_index"] = function()
+    local ns = QuestieDataFixture({
+        legacyLibrary = true,
+        contract = 5,
+        questieDBVersion = "1.1.11",
+        quests = { [1] = QuestieQuest() },
+        npcs = {
+            [100] = { spawns = { [1429] = { { 50, 60 } } }, waypoints = {} },
+            [101] = { spawns = { [1429] = { { 51, 61 } } }, waypoints = {} },
+        },
+    })
+    assert(not ns.QuestieDBError, ns.QuestieDBError)
+    assert(ns.Quests[1] and ns.Quests[1].mapID == 1429)
+end
+
 cases["questiedata_runtime.rejects_incompatible_contract"] = function()
     local ns = QuestieDataFixture({
-        contract = 4,
-        requireContract = function()
-            return false, "contract mismatch"
+        getLibQuestieDB = function()
+            return nil, "contract mismatch"
         end,
         quests = { [1] = QuestieQuest() },
     })
     assert(ns.QuestieDBError == "contract mismatch")
+    assert(next(ns.Quests) == nil)
+    assert(next(ns.ByMap) == nil)
+end
+
+cases["questiedata_runtime.legacy_rejects_incompatible_contract"] = function()
+    local ns = QuestieDataFixture({
+        legacyLibrary = true,
+        contract = 4,
+        questieDBVersion = "1.1.11",
+        requireContract = function()
+            return false, "legacy contract mismatch"
+        end,
+        quests = { [1] = QuestieQuest() },
+    })
+    assert(ns.QuestieDBError == "legacy contract mismatch")
     assert(next(ns.Quests) == nil)
     assert(next(ns.ByMap) == nil)
 end

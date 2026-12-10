@@ -6,9 +6,19 @@
 -- DungeonChains.lua, exclusions, book quests, zone levels, and breadcrumb
 -- targets) still load before this file.
 
-local _, ns = ...
+local addonName, ns = ...
 
 local REQUIRED_CONTRACT = 5
+
+local questieDBRefusal
+local legacyQuestieDB
+if GetLibQuestieDB then
+    ns.LibQuestieDB, questieDBRefusal = GetLibQuestieDB(6, addonName) -- nil when refused; QuestieDB tells the player.
+else
+    ns.LibQuestieDB = _G.LibQuestieDB -- QuestieDB before 1.1.12.
+    legacyQuestieDB = true
+end
+
 local INSTANCE_TAGS = {
     [81] = true, -- Dungeon
     [62] = true, -- Raid
@@ -156,24 +166,26 @@ local function Fail(message)
     print("|cffffd100Forever Quest Pins:|r " .. message)
 end
 
-local library = _G.LibQuestieDB
-local questDB = _G.QuestDB
-local npcDB = _G.NpcDB
-local objectDB = _G.ObjectDB
-local itemDB = _G.ItemDB
+local library = ns.LibQuestieDB
+local questDB = library and library.Quest
+local npcDB = library and library.Npc
+local objectDB = library and library.Object
+local itemDB = library and library.Item
 
 if not library or not questDB or not npcDB or not objectDB or not itemDB then
-    Fail("QuestieDB is required but did not load. Install QuestieDB and enable it.")
+    Fail(questieDBRefusal or "QuestieDB is required but did not load. Install QuestieDB and enable it.")
     return
 end
-if type(library.RequireContract) ~= "function" then
-    Fail(("QuestieDB is too old. Update QuestieDB to a build that provides contract %d."):format(REQUIRED_CONTRACT))
-    return
-end
-local contractOK, contractMessage = library.RequireContract(REQUIRED_CONTRACT)
-if not contractOK then
-    Fail(contractMessage or "QuestieDB has an incompatible contract version.")
-    return
+if legacyQuestieDB then
+    if type(library.RequireContract) ~= "function" then
+        Fail(("QuestieDB is too old. Update QuestieDB to a build that provides contract %d."):format(REQUIRED_CONTRACT))
+        return
+    end
+    local contractOK, contractMessage = library.RequireContract(REQUIRED_CONTRACT)
+    if not contractOK then
+        Fail(contractMessage or "QuestieDB has an incompatible contract version.")
+        return
+    end
 end
 if library.flavor and library.flavor.name ~= "Forever" then
     Fail(("QuestieDB loaded the %s flavor. This addon needs the Forever flavor."):format(

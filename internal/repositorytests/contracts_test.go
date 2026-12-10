@@ -184,10 +184,18 @@ func TestRuntimeQuestDataAdapterContract(t *testing.T) {
 	base := root(t)
 	source := read(t, base, "Database/QuestieData.lua")
 	for _, contract := range []string{
+		"local addonName, ns = ...",
 		"local REQUIRED_CONTRACT = 5",
+		"GetLibQuestieDB(6, addonName)",
+		"ns.LibQuestieDB",
+		"legacyQuestieDB",
 		"library.RequireContract(REQUIRED_CONTRACT)",
 		`library.flavor.name ~= "Forever"`,
 		`library.Support.Get("ZoneDB")`,
+		"library.Quest",
+		"library.Npc",
+		"library.Object",
+		"library.Item",
 		"areaIdToUiMapId",
 		"areaIdToUiMapIdOverride",
 		"subZoneToParentZone",
@@ -222,6 +230,11 @@ func TestRuntimeQuestDataAdapterContract(t *testing.T) {
 	for _, retired := range []string{"Database/ForeverQuests.lua", "cmd/fqp build-db", "QuestieDB-Forever.zip"} {
 		if strings.Contains(source, retired) {
 			t.Errorf("Database/QuestieData.lua still references retired data path %q", retired)
+		}
+	}
+	for _, globalName := range []string{"QuestDB", "NpcDB", "ObjectDB", "ItemDB"} {
+		if strings.Contains(source, globalName) {
+			t.Errorf("Database/QuestieData.lua still reads deprecated global %s", globalName)
 		}
 	}
 }
