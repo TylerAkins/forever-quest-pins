@@ -2,6 +2,10 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.5.1 - 2026-12-10
+
+- Use QuestieDB's contract 6 API so QuestieDB can warn you when Forever Quest Pins needs an update.
+
 ## 1.5.0 - 2026-12-08
 
 - Hold Shift over a quest marker to see the quests it needs and the chain that follows it. Completed quests are grey and quests in your log are yellow.

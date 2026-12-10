@@ -52,9 +52,9 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 
 ## Database
 
-Quest coordinates, starters, turn-in targets, and restrictions are read from [QuestieDB](https://github.com/Questie/QuestieDB) Forever data at addon load. QuestieDB is a hard dependency (`## Dependencies: QuestieDB`) and the adapter requires contract 5. There is no committed quest table and no database build step.
+Quest coordinates, starters, turn-in targets, and restrictions are read from [QuestieDB](https://github.com/Questie/QuestieDB) Forever data at addon load. QuestieDB is a hard dependency (`## Dependencies: QuestieDB`). `Database/QuestieData.lua` asks for contract 6 through `GetLibQuestieDB` and falls back to the `LibQuestieDB` global on releases before 1.1.12, where it checks contract 5 with `RequireContract`. There is no committed quest table and no database build step.
 
-`Database/QuestieData.lua` runs after the checked-in policy files and builds the same `ns.Quests[questID]` records and `ns.ByMap[mapID]` lists the rest of the addon uses. It reads QuestieDB's `QuestDB`, `NpcDB`, `ObjectDB`, and `ItemDB` getters plus the `ZoneDB` support tables. The build is eager and synchronous: about 6,000 Forever quests take roughly 65 ms under LuaJIT on a development machine, and the result is kept for the session. `/reload` rebuilds it, so a QuestieDB update applies without an addon release.
+`Database/QuestieData.lua` runs after the checked-in policy files and builds the same `ns.Quests[questID]` records and `ns.ByMap[mapID]` lists the rest of the addon uses. It reads the `Quest`, `Npc`, `Object`, and `Item` entities and the `ZoneDB` support tables from `ns.LibQuestieDB`. The build is eager and synchronous: about 6,000 Forever quests take roughly 65 ms under LuaJIT on a development machine, and the result is kept for the session. `/reload` rebuilds it, so a QuestieDB update applies without an addon release.
 
 The adapter keeps the old record shape. `sourceQuestGroup` is AND, `sourceQuestSingle` is OR with `sourceQuestNumRequired`, `coords` holds additional spawn points, and `zone` is QuestieDB's assigned quest zone resolved to a UiMapID. Coordless records stay in the index for tooltips and prerequisites but are excluded from `ns.ByMap`; gossip-learned starts fill their coordinates at runtime. `startsFromItem` marks quests whose only starter is an item that NPCs or objects drop. Turn-in NPC and object ids are shown on NPC tooltips when the quest is active and complete. Nameplate objective icons use the client's unit tooltip (`C_TooltipInfo.GetUnit`) instead of generated objective NPC data.
 
@@ -106,7 +106,7 @@ go test ./...
 go vet ./...
 ```
 
-The Go Lua-runtime tests require LuaJIT on `PATH`. On macOS with Homebrew, install it with `brew install luajit`; CI installs the Ubuntu `luajit` package. The QuestieDB adapter tests use mocked `QuestDB`/`NpcDB`/`ObjectDB`/`ItemDB` getters and zone support strings, so they run without a game client or a QuestieDB install.
+The Go Lua-runtime tests require LuaJIT on `PATH`. On macOS with Homebrew, install it with `brew install luajit`; CI installs the Ubuntu `luajit` package. The QuestieDB adapter tests stub `GetLibQuestieDB` with a library that exposes the `Quest`, `Npc`, `Object`, and `Item` entities and zone support strings, so they run without a game client or a QuestieDB install.
 
 CI (`validate`) runs the Go tests, checks release intent, and dry-runs the packager. The quest index is built from QuestieDB at runtime; there is no database regeneration step.
 
