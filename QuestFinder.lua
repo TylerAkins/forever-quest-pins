@@ -556,6 +556,22 @@ local function StatusGlyph(status)
     return "?"
 end
 
+local function StatusRailColor(status)
+    if status == L["In log"] then
+        return 0.35, 0.95, 0.45
+    end
+    if status == L["Complete"] then
+        return 0.55, 0.55, 0.55
+    end
+    if status == L["Unavailable"] then
+        return 0.80, 0.55, 0.55
+    end
+    if status == L["Unknown"] then
+        return 0.65, 0.65, 0.65
+    end
+    return 1, 0.82, 0
+end
+
 local function MetaLine(pieces)
     local text = {}
     for i = 1, #pieces do
@@ -698,11 +714,8 @@ local function ApplyRowState(row, entry)
     elseif entry.kind == "quest" then
         row.status:Hide()
         row.statusBar:Show()
-        local r, g, b = entry.statusR, entry.statusG, entry.statusB
-        if entry.status == L["Available"] then
-            r, g, b = 1, 0.82, 0
-        end
-        row.statusBar:SetColorTexture(r or 1, g or 1, b or 1, 0.9)
+        local r, g, b = StatusRailColor(entry.status)
+        row.statusBar:SetColorTexture(r, g, b, 0.9)
         row.divider:Show()
     else
         row.status:Hide()
@@ -777,7 +790,7 @@ local function SetRowText(row, entry)
         end
         row.title:SetTextColor(r or 1, g or 0.82, b or 0)
         row.title:SetPoint("TOPLEFT", 16 + indent, -4)
-        row.title:SetPoint("TOPRIGHT", -32, -4)
+        row.title:SetPoint("TOPRIGHT", -62, -4)
         row.title:SetHeight(24)
         row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -1)
         row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -1)
@@ -893,7 +906,7 @@ local function CreateRow(index)
     row.meta:SetWordWrap(false)
 
     row.pin = CreateFrame("Button", nil, row, "BackdropTemplate")
-    row.pin:SetSize(22, 22)
+    row.pin:SetSize(52, 16)
     row.pin:SetPoint("RIGHT", -6, 0)
     row.pin:EnableMouse(true)
     row.pin:RegisterForClicks("LeftButtonUp")
@@ -902,14 +915,15 @@ local function CreateRow(index)
         edgeFile = "Interface\\Buttons\\WHITE8X8",
         edgeSize = 1,
     })
-    row.pin:SetBackdropColor(0.08, 0.06, 0.04, 0.9)
-    row.pin:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.45)
-    row.pin.icon = row.pin:CreateTexture(nil, "ARTWORK")
-    row.pin.icon:SetSize(16, 16)
-    row.pin.icon:SetPoint("CENTER", 0, 0)
-    row.pin.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+    row.pin:SetBackdropColor(0, 0, 0, 0)
+    row.pin:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.15)
+    row.pin.text = row.pin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.pin.text:SetPoint("CENTER", 0, 0)
+    row.pin.text:SetText(L["Pin"])
+    row.pin.text:SetTextColor(0.85, 0.75, 0.50)
     row.pin:SetScript("OnEnter", function(self)
         self:SetBackdropBorderColor(1, 0.82, 0, 0.95)
+        self.text:SetTextColor(1, 0.82, 0)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(L["Pin"], 1, 0.82, 0)
@@ -918,7 +932,8 @@ local function CreateRow(index)
         end
     end)
     row.pin:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.45)
+        self:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.15)
+        self.text:SetTextColor(0.85, 0.75, 0.50)
         if GameTooltip then
             GameTooltip:Hide()
         end
@@ -1666,8 +1681,8 @@ local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, e
         expanded = expanded,
         focused = focused,
         count = totalCount,
-        r = 1, g = 0.90, b = 0.75,
-        bgR = 0.14, bgG = 0.10, bgB = 0.06, bgA = 0.5,
+        r = 0.95, g = 0.95, b = 0.92,
+        bgR = 0.14, bgG = 0.10, bgB = 0.06, bgA = 0.25,
     }
 end
 
