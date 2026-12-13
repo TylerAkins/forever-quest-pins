@@ -14,8 +14,8 @@ local SCREEN_MARGIN = 24
 local PADDING = 24
 local TAB_HEIGHT = 28
 local TAB_WIDTH = 150
-local ROW_HEIGHT = 64
-local HEADER_HEIGHT = 36
+local ROW_HEIGHT = 52
+local HEADER_HEIGHT = 42
 local EMPTY_HEADER_HEIGHT = 72
 local NOTICE_HEIGHT = 56
 local MAX_ALL_ZONE_ROWS = 800
@@ -40,7 +40,11 @@ local expandedDungeons = {}
 local pinnedQuestID
 local lastViewKey
 local entryCache = {}
+local focusTargets = {}
+local focusIndex = 0
+local focusedFrame
 local RefreshRows
+local ShowTab
 local SelectZone
 local SelectDungeon
 local ScheduleSearchRefresh
@@ -711,24 +715,28 @@ local function SetRowText(row, entry)
     local indent = entry.indent or 0
     row.title:ClearAllPoints()
     row.meta:ClearAllPoints()
-    local wrappedMeta = entry.kind == "quest"
-        or (entry.kind == "header" and entry.empty == true)
+    local emptyHeader = entry.kind == "header" and entry.empty == true
+    local wrappedMeta = entry.kind == "quest" or emptyHeader
     row.meta:SetWordWrap(wrappedMeta)
-    row.meta:SetHeight(wrappedMeta and 30 or 12)
+    row.meta:SetHeight(emptyHeader and 30 or (wrappedMeta and 22 or 12))
     row.title:SetText(entry.title or "")
     row.meta:SetText(entry.subtitle or "")
 
     if entry.kind == "header" then
+        row.title:SetFontObject(entry.empty and "GameFontNormal" or "GameFontNormalLarge")
         row.title:SetWordWrap(entry.empty == true)
         row.title:SetTextColor(entry.r or 1, entry.g or 0.82, entry.b or 0)
+        row.status:ClearAllPoints()
+        row.status:SetPoint("TOPLEFT", 12, -5)
         row.title:SetPoint("TOPLEFT", entry.dungeon and 30 or 12, -4)
         row.title:SetPoint("TOPRIGHT", -12, -4)
-        row.title:SetHeight(entry.empty and 34 or 18)
+        row.title:SetHeight(entry.empty and 34 or 22)
         row.meta:SetWordWrap(entry.empty == true)
         row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -2)
         row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -2)
         row.meta:SetTextColor(0.72, 0.72, 0.72)
     elseif entry.kind == "notice" then
+        row.title:SetFontObject("GameFontNormal")
         row.title:SetWordWrap(true)
         row.title:SetTextColor(1, 0.82, 0)
         row.title:SetPoint("TOPLEFT", 12, -6)
@@ -736,6 +744,7 @@ local function SetRowText(row, entry)
         row.title:SetHeight(40)
         row.meta:SetText("")
     elseif entry.kind == "action" then
+        row.title:SetFontObject("GameFontNormal")
         row.title:SetWordWrap(false)
         row.title:SetTextColor(0.4, 0.85, 1)
         row.title:SetPoint("LEFT", 12, 0)
@@ -743,6 +752,9 @@ local function SetRowText(row, entry)
         row.title:SetHeight(20)
         row.meta:SetText("")
     else
+        row.title:SetFontObject("GameFontNormal")
+        row.status:ClearAllPoints()
+        row.status:SetPoint("TOPLEFT", 12, -6)
         row.title:SetWordWrap(true)
         if row.title.SetMaxLines then
             pcall(row.title.SetMaxLines, row.title, 2)
@@ -753,8 +765,8 @@ local function SetRowText(row, entry)
         end
         row.title:SetTextColor(r or 1, g or 0.82, b or 0)
         row.title:SetPoint("TOPLEFT", 34 + indent, -4)
-        row.title:SetPoint("TOPRIGHT", -72, -4)
-        row.title:SetHeight(28)
+        row.title:SetPoint("TOPRIGHT", -66, -4)
+        row.title:SetHeight(24)
         row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -1)
         row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -1)
         row.meta:SetTextColor(0.72, 0.72, 0.72)
@@ -785,8 +797,39 @@ local function RunEntryAction(entry)
     end
 end
 
+local function ActivateRow(row, mouseButton)
+    local entry = row and row.entry
+    if not entry then
+        return
+    end
+    if entry.kind == "header" then
+        if entry.dungeon and activeTab == 3 and dungeonSelection == nil
+            and searchText == "" then
+            expandedDungeons[entry.dungeon] = not expandedDungeons[entry.dungeon]
+            RefreshRows()
+        end
+        return
+    end
+    if entry.kind == "action" then
+        RunEntryAction(entry)
+        return
+    end
+    if entry.kind == "quest" then
+        if mouseButton == "RightButton"
+            and entry.questID
+            and ns.ShowWowheadQuestURL then
+            ns.ShowWowheadQuestURL(entry.questID)
+            return
+        end
+        if entry.pinEnabled ~= false then
+            SetPin(entry, row)
+        end
+    end
+end
+
 local function CreateRow(index)
     local row = CreateFrame("Button", nil, frame.scrollChild, "BackdropTemplate")
+    row.isQuestRow = true
     row:SetHeight(ROW_HEIGHT)
     row:SetPoint("LEFT", 0, 0)
     row:SetPoint("RIGHT", 0, 0)
@@ -824,10 +867,28 @@ local function CreateRow(index)
     row.meta:SetJustifyH("LEFT")
     row.meta:SetWordWrap(false)
 
-    row.pin = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.pin:SetSize(64, 20)
-    row.pin:SetPoint("RIGHT", -4, 0)
-    row.pin:SetText(L["Pin"])
+    row.pin = CreateFrame("Button", nil, row, "BackdropTemplate")
+    row.pin:SetSize(56, 18)
+    row.pin:SetPoint("RIGHT", -6, 0)
+    row.pin:EnableMouse(true)
+    row.pin:RegisterForClicks("LeftButtonUp")
+    row.pin:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 1,
+    })
+    row.pin:SetBackdropColor(0.08, 0.06, 0.04, 0.9)
+    row.pin:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.55)
+    row.pin.text = row.pin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.pin.text:SetPoint("CENTER", 0, 0)
+    row.pin.text:SetText(L["Pin"])
+    row.pin.text:SetTextColor(0.92, 0.82, 0.58)
+    row.pin:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(1, 0.82, 0, 0.95)
+    end)
+    row.pin:SetScript("OnLeave", function(self)
+        self:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.55)
+    end)
     row.pin:SetScript("OnClick", function(self)
         local parent = self:GetParent()
         if parent and parent.entry then
@@ -841,33 +902,7 @@ local function CreateRow(index)
     row.hover:SetColorTexture(1, 1, 1, 0.06)
 
     row:SetScript("OnClick", function(self, mouseButton)
-        local entry = self.entry
-        if not entry then
-            return
-        end
-        if entry.kind == "header" then
-            if entry.dungeon and activeTab == 3 and dungeonSelection == nil
-                and searchText == "" then
-                expandedDungeons[entry.dungeon] = not expandedDungeons[entry.dungeon]
-                RefreshRows()
-            end
-            return
-        end
-        if entry.kind == "action" then
-            RunEntryAction(entry)
-            return
-        end
-        if entry.kind == "quest" then
-            if mouseButton == "RightButton"
-                and entry.questID
-                and ns.ShowWowheadQuestURL then
-                ns.ShowWowheadQuestURL(entry.questID)
-                return
-            end
-            if entry.pinEnabled ~= false then
-                SetPin(entry, self)
-            end
-        end
+        ActivateRow(self, mouseButton)
     end)
     row:SetScript("OnMouseWheel", function(_, delta)
         ScrollBy(delta)
@@ -1060,6 +1095,13 @@ local function BreadcrumbEntries(mapID, includeAll)
             end
         end
         local parts = QuestTagParts(group.questID, group.data)
+        local visibleParts = {}
+        for i = 1, #parts do
+            if parts[i][1] ~= L["Breadcrumb"] then
+                visibleParts[#visibleParts + 1] = parts[i]
+            end
+        end
+        parts = visibleParts
         local status, statusR, statusG, statusB, statusReason = GroupQuestStatus(
             group, includeAll)
         local startNames = StartZoneNames(group.startLocations)
@@ -1079,7 +1121,9 @@ local function BreadcrumbEntries(mapID, includeAll)
         if group.level then
             pieces[#pieces + 1] = "[" .. group.level .. "]"
         end
-        pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
+        if includeAll or status ~= L["Available"] then
+            pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
+        end
         pieces[#pieces + 1] = "|cff9d9d9d" .. startText .. "|r"
         if #group.startLocations > 1 then
             pieces[#pieces + 1] = "|cff9d9d9d(" .. (#group.startLocations) .. " "
@@ -1163,8 +1207,9 @@ local function AvailableEntries(mapID)
                 if level then
                     pieces[#pieces + 1] = "[" .. level .. "]"
                 end
-                pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
-                pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
+                if mapID == nil or location.mapID ~= mapID then
+                    pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
+                end
                 if #parts > 0 then
                     pieces[#pieces + 1] = VisibleTagText(parts)
                 end
@@ -1342,8 +1387,11 @@ local function ZoneQuestEntries(mapID)
                 pieces[#pieces + 1] = "[" .. level .. "]"
             end
             pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
-            pieces[#pieces + 1] = "|cff9d9d9d"
-                .. (location and MapName(location.mapID) or L["No start map"]) .. "|r"
+            if not location then
+                pieces[#pieces + 1] = "|cff9d9d9d" .. L["No start map"] .. "|r"
+            elseif location.mapID ~= mapID then
+                pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
+            end
             if #parts > 0 then
                 pieces[#pieces + 1] = VisibleTagText(parts)
             end
@@ -1465,7 +1513,7 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
                 statusG = stepG,
                 statusB = stepB,
                 dim = stepStatus == L["Complete"],
-                indent = 18,
+                indent = 36,
                 rail = true,
                 chainStep = index,
                 chainTotal = total,
@@ -1522,6 +1570,7 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
         statusG = statusG,
         statusB = statusB,
         dim = status == L["Complete"],
+        indent = 18,
         chainStep = total,
         chainTotal = total,
         tooltip = tooltip,
@@ -1585,7 +1634,7 @@ local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, e
         focused = focused,
         count = totalCount,
         r = DUNGEON_R, g = DUNGEON_G, b = DUNGEON_B,
-        bgR = DUNGEON_R, bgG = DUNGEON_G, bgB = DUNGEON_B, bgA = 0.08,
+        bgR = DUNGEON_R, bgG = DUNGEON_G, bgB = DUNGEON_B, bgA = 0.05,
     }
 end
 
@@ -1742,11 +1791,17 @@ local function UpdateCount(entries)
             groupQuests = groupQuests + entry.count
         end
     end
-    if quests == 0 then
+    if activeTab == 3 and searchText == "" and groupQuests > 0 then
+        quests = groupQuests
+    elseif quests == 0 then
         quests = groupQuests
     end
     if frame and frame.count then
-        frame.count:SetText(quests .. " " .. (quests == 1 and L["quest"] or L["quests"]))
+        local showCount = not (activeTab == 2 and CurrentZoneID() ~= nil)
+        frame.count:SetText(showCount
+            and (quests .. " " .. (quests == 1 and L["quest"] or L["quests"]))
+            or "")
+        frame.count:SetShown(showCount)
     end
 end
 
@@ -1997,11 +2052,6 @@ local function UpdateContext(entries)
     bar:Show()
 end
 
-local SHOW_ALL_LABELS = {
-    L["Show all breadcrumbs"],
-    L["Show all zone quests"],
-    L["Show all dungeon quests"],
-}
 local SHOW_ALL_TOOLTIPS = {
     L["Lists all breadcrumbs for the zone, including completed and in-log breadcrumbs."],
     L["Lists every Loremaster quest assigned to the zone, including quests in your log, chain-locked quests, and quests that start in other zones."],
@@ -2013,7 +2063,7 @@ local function UpdateShowAllControl()
     if not control then
         return
     end
-    control.Text:SetText(SHOW_ALL_LABELS[activeTab] or "")
+    control.Text:SetText(L["Show all"])
     control:SetShown(true)
     local enabled = activeTab ~= 2 or CurrentZoneID() ~= nil
     control:SetChecked(enabled and (showAll[activeTab] and true or false) or false)
@@ -2030,6 +2080,251 @@ local function HasRows(entries)
         end
     end
     return false
+end
+
+local function EnsureFocusHighlight(target)
+    if not target.focusHighlight then
+        local highlight = target:CreateTexture(nil, "OVERLAY")
+        highlight:SetAllPoints()
+        highlight:SetColorTexture(1, 0.82, 0, 0.12)
+        target.focusHighlight = highlight
+    end
+    return target.focusHighlight
+end
+
+local function ClearFocusHighlight()
+    if not focusedFrame then
+        return
+    end
+    if focusedFrame.focusHighlight then
+        focusedFrame.focusHighlight:Hide()
+    end
+    if focusedFrame.isQuestRow then
+        focusedFrame:SetBackdropBorderColor(1, 0.82, 0, 0)
+    end
+    if focusedFrame == (frame and frame.search) and focusedFrame.ClearFocus then
+        pcall(focusedFrame.ClearFocus, focusedFrame)
+    end
+end
+
+local function ScrollRowIntoView(row)
+    local scroll = frame and frame.scroll
+    if not scroll or not row then
+        return
+    end
+    local range = scroll:GetVerticalScrollRange() or 0
+    if range <= 0 then
+        return
+    end
+    local top = scroll:GetTop()
+    local bottom = scroll:GetBottom()
+    local rowTop = row:GetTop()
+    local rowBottom = row:GetBottom()
+    if not top or not bottom or not rowTop or not rowBottom then
+        return
+    end
+    local value = scroll:GetVerticalScroll() or 0
+    if rowTop > top then
+        scroll:SetVerticalScroll(math.max(0, math.min(range, value - (rowTop - top))))
+    elseif rowBottom < bottom then
+        scroll:SetVerticalScroll(math.max(0, math.min(range, value + (bottom - rowBottom))))
+    end
+end
+
+local function SetFocusIndex(index)
+    ClearFocusHighlight()
+    if #focusTargets == 0 then
+        focusIndex = 0
+        focusedFrame = nil
+        return
+    end
+    if index < 1 then
+        index = #focusTargets
+    elseif index > #focusTargets then
+        index = 1
+    end
+    focusIndex = index
+    local target = focusTargets[index]
+    focusedFrame = target.frame
+    EnsureFocusHighlight(focusedFrame):Show()
+    if target.kind == "row" then
+        focusedFrame:SetBackdropBorderColor(1, 0.82, 0, 0.9)
+        ScrollRowIntoView(focusedFrame)
+    elseif target.kind == "search" and focusedFrame.SetFocus then
+        pcall(focusedFrame.SetFocus, focusedFrame)
+    end
+end
+
+local function RowFocusPositions()
+    local positions = {}
+    for i = 1, #focusTargets do
+        if focusTargets[i].kind == "row" then
+            positions[#positions + 1] = i
+        end
+    end
+    return positions
+end
+
+local function MoveRowFocus(delta)
+    local positions = RowFocusPositions()
+    if #positions == 0 then
+        return
+    end
+    local current
+    for i = 1, #positions do
+        if positions[i] == focusIndex then
+            current = i
+            break
+        end
+    end
+    if not current then
+        SetFocusIndex(delta > 0 and positions[1] or positions[#positions])
+        return
+    end
+    local nextPosition = current + delta
+    if nextPosition < 1 then
+        nextPosition = 1
+    elseif nextPosition > #positions then
+        nextPosition = #positions
+    end
+    SetFocusIndex(positions[nextPosition])
+end
+
+local function FocusRowEdge(first)
+    local positions = RowFocusPositions()
+    if #positions == 0 then
+        return
+    end
+    SetFocusIndex(first and positions[1] or positions[#positions])
+end
+
+local function CycleFocus(delta)
+    if #focusTargets == 0 then
+        return
+    end
+    if focusIndex == 0 then
+        SetFocusIndex(delta > 0 and 1 or #focusTargets)
+        return
+    end
+    SetFocusIndex(focusIndex + delta)
+end
+
+local function ActivateFocused()
+    local target = focusTargets[focusIndex]
+    if not target then
+        return
+    end
+    if target.kind == "row" then
+        ActivateRow(target.frame, "LeftButton")
+    elseif target.kind == "tab" then
+        ShowTab(target.tabIndex)
+    elseif target.kind == "search" then
+        if target.frame.SetFocus then
+            pcall(target.frame.SetFocus, target.frame)
+        end
+    elseif target.kind == "toggle" then
+        local button = target.frame
+        if button.SetChecked and button.GetChecked then
+            button:SetChecked(not button:GetChecked())
+        end
+        local onClick = button.GetScript and button:GetScript("OnClick")
+        if onClick then
+            pcall(onClick, button)
+        end
+    elseif target.kind == "dropdown" then
+        if target.frame.OpenMenu then
+            pcall(target.frame.OpenMenu, target.frame)
+        elseif target.frame.Click then
+            pcall(target.frame.Click, target.frame)
+        end
+    elseif target.kind == "button" then
+        if target.frame.Click then
+            pcall(target.frame.Click, target.frame)
+        end
+    end
+end
+
+local function HandleKey(key)
+    if not frame or not frame:IsShown() then
+        return false
+    end
+    local search = frame.search
+    if search and search.HasFocus and search:HasFocus() then
+        if key == "ESCAPE" then
+            pcall(search.ClearFocus, search)
+            return true
+        elseif key == "TAB" then
+            pcall(search.ClearFocus, search)
+            CycleFocus((IsShiftKeyDown and IsShiftKeyDown()) and -1 or 1)
+            return true
+        end
+        return false
+    end
+    if key == "TAB" then
+        CycleFocus((IsShiftKeyDown and IsShiftKeyDown()) and -1 or 1)
+    elseif key == "DOWN" then
+        MoveRowFocus(1)
+    elseif key == "UP" then
+        MoveRowFocus(-1)
+    elseif key == "HOME" then
+        FocusRowEdge(true)
+    elseif key == "END" then
+        FocusRowEdge(false)
+    elseif key == "PAGEDOWN" or key == "NEXT" then
+        MoveRowFocus(5)
+    elseif key == "PAGEUP" or key == "PRIOR" then
+        MoveRowFocus(-5)
+    elseif key == "ENTER" or key == "RETURN" then
+        ActivateFocused()
+    elseif key == "ESCAPE" then
+        frame:Hide()
+    else
+        return false
+    end
+    return true
+end
+
+local function RebuildFocusTargets()
+    local previous = focusTargets[focusIndex] and focusTargets[focusIndex].frame
+    focusTargets = {}
+    for i = 1, #tabs do
+        focusTargets[#focusTargets + 1] = { frame = tabs[i], kind = "tab", tabIndex = i }
+    end
+    if frame.zoneControl and frame.zoneControl:IsShown() and frame.zoneDropdown then
+        focusTargets[#focusTargets + 1] = { frame = frame.zoneDropdown, kind = "dropdown" }
+    end
+    if frame.dungeonControl and frame.dungeonControl:IsShown() and frame.dungeonDropdown then
+        focusTargets[#focusTargets + 1] = { frame = frame.dungeonDropdown, kind = "dropdown" }
+    end
+    if frame.search then
+        focusTargets[#focusTargets + 1] = { frame = frame.search, kind = "search" }
+    end
+    if frame.showAll and frame.showAll:IsShown() and frame.showAll:IsEnabled() then
+        focusTargets[#focusTargets + 1] = { frame = frame.showAll, kind = "toggle" }
+    end
+    if frame.backButton and frame.backButton:IsShown() then
+        focusTargets[#focusTargets + 1] = { frame = frame.backButton, kind = "button" }
+    end
+    for i = 1, #rows do
+        if rows[i]:IsShown() and rows[i].entry and rows[i].entry.kind ~= "notice" then
+            focusTargets[#focusTargets + 1] = { frame = rows[i], kind = "row" }
+        end
+    end
+    if previous then
+        for i = 1, #focusTargets do
+            if focusTargets[i].frame == previous then
+                focusIndex = i
+                return
+            end
+        end
+    end
+    focusIndex = math.min(focusIndex, #focusTargets)
+    if focusIndex > 0 then
+        SetFocusIndex(focusIndex)
+    else
+        ClearFocusHighlight()
+        focusedFrame = nil
+    end
 end
 
 local function RenderRows()
@@ -2082,6 +2377,7 @@ local function RenderRows()
             and dungeonSelection ~= "all")
     end
     UpdateShowAllControl()
+    RebuildFocusTargets()
 end
 
 RefreshRows = function()
@@ -2177,7 +2473,7 @@ local function CreateDropdown(parent, width, buildMenu)
     return dropdown
 end
 
-local function ShowTab(index)
+ShowTab = function(index)
     activeTab = index
     for i = 1, #tabs do
         local tab = tabs[i]
@@ -2196,6 +2492,18 @@ local function ShowTab(index)
                     text:SetTextColor(0.9, 0.9, 0.9)
                 end
             end
+        end
+    end
+    if frame and frame.tabUnderline then
+        local tab = tabs[index]
+        if tab then
+            frame.tabUnderline:ClearAllPoints()
+            frame.tabUnderline:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 0, -2)
+            frame.tabUnderline:SetPoint("TOPRIGHT", tab, "BOTTOMRIGHT", 0, -2)
+            frame.tabUnderline:SetHeight(2)
+            frame.tabUnderline:Show()
+        else
+            frame.tabUnderline:Hide()
         end
     end
     RefreshRows()
@@ -2310,6 +2618,10 @@ local function EnsureFrame()
     panel.dragHandle = drag
 
     local tabNames = { L["Breadcrumbs"], L["Available quests"], L["Dungeon quests"] }
+    panel.tabUnderline = panel:CreateTexture(nil, "ARTWORK")
+    panel.tabUnderline:SetColorTexture(1, 0.82, 0, 0.8)
+    panel.tabUnderline:Hide()
+
     for i = 1, #tabNames do
         local created, tab = pcall(CreateFrame, "Button", "ForeverQuestPinsQuestFinderTab" .. i, panel, "PanelTabButtonTemplate")
         if not created or not tab then
@@ -2380,6 +2692,33 @@ local function EnsureFrame()
     search:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PADDING, -68)
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
+    local originalFocusGained = search:GetScript("OnEditFocusGained")
+    local originalFocusLost = search:GetScript("OnEditFocusLost")
+    search:SetScript("OnEditFocusGained", function(self)
+        if originalFocusGained then
+            pcall(originalFocusGained, self)
+        end
+        EnsureFocusHighlight(self):Show()
+        focusedFrame = self
+        for i = 1, #focusTargets do
+            if focusTargets[i].frame == self then
+                focusIndex = i
+                break
+            end
+        end
+    end)
+    search:SetScript("OnEditFocusLost", function(self)
+        if originalFocusLost then
+            pcall(originalFocusLost, self)
+        end
+        if focusedFrame == self then
+            if self.focusHighlight then
+                self.focusHighlight:Hide()
+            end
+            focusedFrame = nil
+            focusIndex = 0
+        end
+    end)
     search:SetScript("OnEscapePressed", function(self)
         self:ClearFocus()
     end)
@@ -2399,7 +2738,7 @@ local function EnsureFrame()
 
     local progress = CreateFrame("StatusBar", nil, panel, "BackdropTemplate")
     progress:SetPoint("TOPLEFT", PADDING, -116)
-    progress:SetSize(180, 12)
+    progress:SetSize(180, 14)
     progress:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
     progress:SetStatusBarColor(0.72, 0.53, 0.20)
     progress:SetBackdrop({
@@ -2408,8 +2747,8 @@ local function EnsureFrame()
         tile = true, tileSize = 8, edgeSize = 8,
         insets = { left = 1, right = 1, top = 1, bottom = 1 },
     })
-    progress:SetBackdropColor(0, 0, 0, 0.65)
-    progress:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.55)
+    progress:SetBackdropColor(0.12, 0.10, 0.07, 0.9)
+    progress:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.7)
     progress:SetMinMaxValues(0, 1)
     progress:SetValue(0)
     progress.label = progress:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2505,7 +2844,7 @@ local function EnsureFrame()
     panel.status:SetPoint("BOTTOMLEFT", PADDING, 20)
     panel.status:SetPoint("BOTTOMRIGHT", -PADDING, 20)
     panel.status:SetJustifyH("LEFT")
-    panel.status:SetText(L["Click a quest to set a Blizzard map pin. Right-click for the Wowhead URL."])
+    panel.status:SetText(L["Click a row or Pin for a map pin. Right-click for Wowhead."])
     panel.status:SetTextColor(0.65, 0.65, 0.65)
 
     panel:RegisterEvent("UI_SCALE_CHANGED")
@@ -2513,15 +2852,58 @@ local function EnsureFrame()
     panel:SetScript("OnEvent", function()
         LayoutFrame(panel)
     end)
+    panel:EnableKeyboard(false)
+    panel:SetScript("OnMouseDown", function(self)
+        self:EnableKeyboard(true)
+    end)
+    panel:SetScript("OnKeyDown", function(self, key)
+        if HandleKey(key) then
+            if self.SetPropagateKeyboardInput then
+                self:SetPropagateKeyboardInput(false)
+            end
+        elseif self.SetPropagateKeyboardInput then
+            self:SetPropagateKeyboardInput(true)
+        end
+    end)
+    panel:SetScript("OnGamePadButtonDown", function(_, button)
+        if not panel:IsShown() then
+            return
+        end
+        if button == "PADDDOWN" then
+            MoveRowFocus(1)
+        elseif button == "PADDUP" then
+            MoveRowFocus(-1)
+        elseif button == "PADDRIGHT" then
+            CycleFocus(1)
+        elseif button == "PADDLEFT" then
+            CycleFocus(-1)
+        elseif button == "PAD1" then
+            ActivateFocused()
+        elseif button == "PAD2" then
+            panel:Hide()
+        end
+    end)
     panel:SetScript("OnShow", function()
         LayoutFrame(panel)
         InvalidateEntryCache()
         zoneList = BuildZoneList()
         UpdateZoneText()
         UpdateDungeonText()
+        panel:EnableKeyboard(true)
+        if panel.EnableGamePadButton then
+            pcall(panel.EnableGamePadButton, panel, true)
+        end
         ShowTab(activeTab)
     end)
     panel:SetScript("OnHide", function()
+        panel:EnableKeyboard(false)
+        if panel.EnableGamePadButton then
+            pcall(panel.EnableGamePadButton, panel, false)
+        end
+        ClearFocusHighlight()
+        focusTargets = {}
+        focusIndex = 0
+        focusedFrame = nil
         InvalidateEntryCache()
         searchText = ""
         if panel.search then

@@ -7017,6 +7017,8 @@ cases["quest_finder_runtime.dungeon_chains_are_numbered"] = function()
     assert(not ids[207], "a completed chain step is hidden")
     assert(entries[2].title == "Pre One", "chain steps come before the dungeon quest")
     assert(entries[3].title == "Pre Two", "chain steps keep causal order")
+    assert(entries[2].indent == 36 and entries[4].indent == 18,
+        "chain steps nest deeper than the dungeon quest")
     assert(entries[2].subtitle:find("Step 1 of 3", 1, true))
     assert(entries[3].subtitle:find("Step 2 of 3", 1, true))
     assert(entries[3].subtitle:find("Unknown", 1, true),
@@ -7296,6 +7298,52 @@ cases["quest_finder_runtime.dungeon_header_counts_follow_player_filters"] = func
         "the header reports the rows a player can see")
     assert(not collapsed[1].subtitle:find("4 quests", 1, true),
         "opposite-faction quests do not inflate the header")
+end
+
+cases["quest_finder_runtime.rows_hide_context_implied_metadata"] = function()
+    ns = {}
+    ns.PlayerMatches = PlayerMatchesStub
+    C_Map = {
+        GetBestMapForUnit = function() return 1 end,
+        GetMapInfo = function() return { name = "Zone One", mapType = 3 } end,
+    }
+    C_QuestLog = { GetQuestDifficultyLevel = function() return 50 end }
+    ns.GetOption = function() return true end
+    ns.IsMapPositionExplored = function() return true end
+    ns.IsQuestFlaggedCompleted = function() return false end
+    ns.IsOnQuest = function() return false end
+    ns.IsQuestAvailable = function() return true end
+    ns.IsQuestAcceptable = function() return true end
+    ns.IsInstanceQuest = function() return false end
+    ns.IsPvPQuest = function() return false end
+    ns.IsBookQuest = function() return false end
+    ns.GetQuestDifficultyRGB = function() return 1, 0.82, 0 end
+    ns.Quests = {
+        [1] = {
+            title = "Shared Quest", isBreadcrumb = true,
+            mapID = 1, x = 10, y = 10, minLevel = 50,
+        },
+    }
+    assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
+
+    local available = ns.QuestFinder.AvailableEntries(1)[1]
+    assert(not available.subtitle:find("Available", 1, true),
+        "the available tab does not repeat the status on every row")
+    assert(not available.subtitle:find("Zone One", 1, true),
+        "the selected zone is not repeated on every row")
+    assert(available.subtitle:find("[50]", 1, true))
+
+    local breadcrumb = ns.QuestFinder.BreadcrumbEntries(1)[1]
+    assert(not breadcrumb.subtitle:find("Breadcrumb", 1, true),
+        "the breadcrumb tab does not repeat the tab tag")
+    assert(not breadcrumb.subtitle:find("Available", 1, true),
+        "the default breadcrumb view does not repeat the status")
+    assert(breadcrumb.subtitle:find("Zone One", 1, true),
+        "breadcrumbs keep their start zone")
+
+    local all = ns.QuestFinder.BreadcrumbEntries(1, true)[1]
+    assert(all.subtitle:find("Available", 1, true),
+        "show all keeps the status when rows can differ")
 end
 
 cases["quest_finder_runtime.rows_cap_tags_and_expose_completion"] = function()
