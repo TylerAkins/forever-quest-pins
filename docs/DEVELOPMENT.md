@@ -72,6 +72,8 @@ QuestieDB has no holiday calendar, so `Database/EventPolicy.lua` is checked in. 
 
 Quest Finder's Loremaster bar counts quests assigned to the selected zone, including chain steps with no start coordinates. It uses the record's `zone` first and falls back to start coordinates. It keeps quests that match the player's faction, race, and class, and excludes repeatable, monthly, seasonal, and profession quests. Completed counts come from the quest completion API.
 
+Quest Finder caches each built entry list by tab, zone, dungeon, **Show all**, expanded dungeon groups, and whether search is active. Quest, level, skill, and zone events clear the cache. The scroll position survives a quest-event refresh and resets only when the tab, zone, dungeon, or **Show all** changes. The all-zones available list stops at 800 rows and starts with a notice that reports the full total.
+
 `Database/DungeonChains.lua` comes from a local ForeverDungeonJournal install, not QuestieDB. It carries each dungeon's quest list, the required pre-quest chain, and the journal's start coordinates. Regenerate it after a journal update:
 
 ```bash
