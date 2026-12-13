@@ -235,6 +235,24 @@ local function QuestLocations(questID, data)
     return list
 end
 
+local function HasCoordinates(location)
+    return location ~= nil
+        and type(location.mapID) == "number"
+        and type(location.x) == "number"
+        and type(location.y) == "number"
+        and location.x >= 0 and location.x <= 1
+        and location.y >= 0 and location.y <= 1
+end
+
+local function HasAnyCoordinates(locations)
+    for i = 1, #(locations or {}) do
+        if HasCoordinates(locations[i]) then
+            return true
+        end
+    end
+    return false
+end
+
 local function LocationExplored(location)
     if not location or ns.GetOption("showUnexplored") then
         return true
@@ -539,22 +557,6 @@ local function VisibleTagText(parts)
         text[#text + 1] = string.format("|cff9d9d9d+%d|r", #parts - limit)
     end
     return table.concat(text, " |cff6b6b6b·|r ")
-end
-
-local function StatusGlyph(status)
-    if status == L["In log"] then
-        return "+"
-    end
-    if status == L["Available"] then
-        return "!"
-    end
-    if status == L["Unavailable"] then
-        return "-"
-    end
-    if status == L["Complete"] then
-        return "x"
-    end
-    return "?"
 end
 
 local function StatusRailColor(status)
@@ -923,12 +925,24 @@ local function CreateRow(index)
     row.pin.icon:SetDesaturated(true)
     row.pin.icon:SetVertexColor(0.92, 0.84, 0.66)
     row.pin:SetScript("OnEnter", function(self)
-        self:SetBackdropBorderColor(1, 0.82, 0, 0.7)
-        self.icon:SetVertexColor(1, 0.88, 0.55)
+        local parent = self:GetParent()
+        local entry = parent and parent.entry
+        local enabled = self:IsEnabled()
+        if enabled then
+            self:SetBackdropBorderColor(1, 0.82, 0, 0.7)
+            self.icon:SetVertexColor(1, 0.88, 0.55)
+        end
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(L["Pin"], 1, 0.82, 0)
-            GameTooltip:AddLine(L["Click to set a Blizzard map pin."], 1, 1, 1, true)
+            if enabled then
+                GameTooltip:SetText(L["Pin"], 1, 0.82, 0)
+                GameTooltip:AddLine(L["Click to set a Blizzard map pin."], 1, 1, 1, true)
+            elseif entry then
+                GameTooltip:SetText(entry.title or L["Pin"], 1, 0.82, 0)
+                if entry.tooltip then
+                    GameTooltip:AddLine(entry.tooltip, 1, 1, 1, true)
+                end
+            end
             GameTooltip:Show()
         end
     end)
@@ -1214,9 +1228,8 @@ local function BreadcrumbEntries(mapID, includeAll)
             locations = group.startLocations,
             multiLocation = #UniqueLocationsByMap(group.startLocations) > 1,
             insideDungeon = insideDungeon,
-            pinEnabled = not insideDungeon and #group.startLocations > 0,
+            pinEnabled = not insideDungeon and HasAnyCoordinates(group.startLocations),
             status = status,
-            statusGlyph = StatusGlyph(status),
             statusR = statusR,
             statusG = statusG,
             statusB = statusB,
@@ -1279,9 +1292,8 @@ local function AvailableEntries(mapID)
                     locations = usable,
                     multiLocation = #UniqueLocationsByMap(usable) > 1,
                     insideDungeon = insideDungeon,
-                    pinEnabled = not insideDungeon,
+                    pinEnabled = not insideDungeon and HasAnyCoordinates(usable),
                     status = status,
-                    statusGlyph = StatusGlyph(status),
                     statusR = statusR,
                     statusG = statusG,
                     statusB = statusB,
@@ -1462,9 +1474,8 @@ local function ZoneQuestEntries(mapID)
                 locations = locations,
                 multiLocation = #UniqueLocationsByMap(locations) > 1,
                 insideDungeon = insideDungeon,
-                pinEnabled = not insideDungeon and location ~= nil,
+                pinEnabled = not insideDungeon and HasCoordinates(location),
                 status = status,
-                statusGlyph = StatusGlyph(status),
                 statusR = statusR,
                 statusG = statusG,
                 statusB = statusB,
@@ -1555,9 +1566,8 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
                 level = stepLevel,
                 location = stepLocation,
                 insideDungeon = stepInsideDungeon,
-                pinEnabled = not stepInsideDungeon and stepLocation ~= nil,
+                pinEnabled = not stepInsideDungeon and HasCoordinates(stepLocation),
                 status = stepStatus,
-                statusGlyph = StatusGlyph(stepStatus),
                 statusR = stepR,
                 statusG = stepG,
                 statusB = stepB,
@@ -1612,9 +1622,8 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
         level = level,
         location = location,
         insideDungeon = insideDungeon,
-        pinEnabled = not insideDungeon and location ~= nil,
+        pinEnabled = not insideDungeon and HasCoordinates(location),
         status = status,
-        statusGlyph = StatusGlyph(status),
         statusR = statusR,
         statusG = statusG,
         statusB = statusB,
@@ -1662,7 +1671,7 @@ local function DungeonQuestCounts(dungeon, includeUnavailable, includeCompleted,
     return available, total
 end
 
-local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, expanded, focused)
+local function DungeonCountSubtitle(levelText, availableCount, totalCount)
     local subtitle
     if availableCount ~= totalCount then
         subtitle = availableCount .. " " .. L["available"]
@@ -1671,17 +1680,22 @@ local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, e
     else
         subtitle = totalCount .. " " .. (totalCount == 1 and L["quest"] or L["quests"])
     end
-    if dungeon.level then
-        subtitle = string.format(L["Level %s"], dungeon.level) .. "  |cff6b6b6b·|r  " .. subtitle
+    if levelText then
+        subtitle = string.format(L["Level %s"], levelText) .. "  |cff6b6b6b·|r  " .. subtitle
     end
+    return subtitle
+end
+
+local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, expanded, focused)
     return {
         kind = "header",
         dungeon = dungeonName,
         title = dungeonName,
-        subtitle = subtitle,
+        subtitle = DungeonCountSubtitle(dungeon.level, availableCount, totalCount),
         expanded = expanded,
         focused = focused,
         count = totalCount,
+        levelText = dungeon.level,
         r = 0.95, g = 0.95, b = 0.92,
         bgR = 0.14, bgG = 0.10, bgB = 0.06, bgA = 0.25,
     }
@@ -1990,15 +2004,26 @@ local function FilterEntries(entries, query)
     local matched = {}
     local function flush()
         if header then
-            if headerMatch then
-                result[#result + 1] = header
-                for i = 1, #group do
-                    result[#result + 1] = group[i]
+            local visible = headerMatch and group or matched
+            if headerMatch or #matched > 0 then
+                local output = header
+                if header.count ~= nil then
+                    local available = 0
+                    for i = 1, #visible do
+                        if visible[i].status == L["Available"] then
+                            available = available + 1
+                        end
+                    end
+                    output = {}
+                    for key, value in pairs(header) do
+                        output[key] = value
+                    end
+                    output.count = #visible
+                    output.subtitle = DungeonCountSubtitle(header.levelText, available, #visible)
                 end
-            elseif #matched > 0 then
-                result[#result + 1] = header
-                for i = 1, #matched do
-                    result[#result + 1] = matched[i]
+                result[#result + 1] = output
+                for i = 1, #visible do
+                    result[#result + 1] = visible[i]
                 end
             end
         else
@@ -2034,7 +2059,7 @@ local function FilterEntries(entries, query)
     return result
 end
 
-local function UpdateContext(entries)
+local function UpdateContext(entries, unfilteredEntries)
     if not frame or not frame.contextLabel then
         return
     end
@@ -2057,8 +2082,9 @@ local function UpdateContext(entries)
         local progress = ZoneProgress(zone)
         if progress and progress.total and progress.total > 0 then
             local available = 0
-            for i = 1, #entries do
-                if entries[i].kind == "quest" and entries[i].status == L["Available"] then
+            local source = unfilteredEntries or entries
+            for i = 1, #source do
+                if source[i].kind == "quest" and source[i].status == L["Available"] then
                     available = available + 1
                 end
             end
@@ -2380,7 +2406,8 @@ local function RenderRows()
     if not frame then
         return
     end
-    local entries = FilterEntries(BuildEntries(searchText ~= ""), searchText)
+    local builtEntries = BuildEntries(searchText ~= "")
+    local entries = FilterEntries(builtEntries, searchText)
     entries = ApplyAllZoneLimit(entries, activeTab, CurrentZoneID())
     if not HasRows(entries) then
         entries = EmptyEntries(searchText)
@@ -2413,7 +2440,7 @@ local function RenderRows()
     ApplyScrollState(frame.scroll, lastViewKey, key)
     lastViewKey = key
     UpdateCount(entries)
-    UpdateContext(entries)
+    UpdateContext(entries, builtEntries)
 
     if frame.zoneControl then
         frame.zoneControl:SetShown(activeTab ~= 3)
@@ -3059,6 +3086,13 @@ ns.QuestFinder = {
         end
     end,
 }
+
+function ns.InvalidateQuestFinderCache()
+    InvalidateEntryCache()
+    if frame and frame:IsShown() then
+        RefreshRows()
+    end
+end
 
 function ns.QuestFinder.Debug()
     local zone = CurrentZoneID()

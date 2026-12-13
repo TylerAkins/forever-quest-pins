@@ -6799,7 +6799,8 @@ cases["quest_finder_runtime.grouped_alternate_breadcrumbs_use_completed_status"]
     assert(#entries == 1, "alternate breadcrumbs group into one row")
     assert(entries[1].status == "Complete", "a completed alternate sets the group status")
     assert(entries[1].dim == true)
-    assert(entries[1].statusGlyph == "x")
+    assert(entries[1].subtitle:find("Complete", 1, true),
+        "the row keeps a readable status label")
 end
 
 cases["quest_finder_runtime.zone_quest_progress_uses_eligible_quests"] = function()
@@ -6874,10 +6875,14 @@ cases["quest_finder_runtime.search_filters_quests_and_keeps_matching_headers"] =
     ns.PlayerMatches = PlayerMatchesStub
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
     local entries = {
-        { kind = "header", title = "Blackrock Depths" },
-        { kind = "quest", title = "Alpha", subtitle = "Burning Steppes" },
-        { kind = "header", title = "Sunken Temple" },
-        { kind = "quest", title = "Beta", subtitle = "Un'Goro Crater" },
+        {
+            kind = "header", title = "Blackrock Depths", count = 2,
+            levelText = "52-60", subtitle = "Level 52-60 · 2 quests",
+        },
+        { kind = "quest", title = "Alpha", subtitle = "Burning Steppes", status = "Available" },
+        { kind = "quest", title = "Gamma", subtitle = "Burning Steppes", status = "Complete" },
+        { kind = "header", title = "Sunken Temple", count = 1, subtitle = "1 quest" },
+        { kind = "quest", title = "Beta", subtitle = "Un'Goro Crater", status = "Available" },
     }
     local filtered = ns.QuestFinder.FilterEntries(entries, "goro")
     assert(#filtered == 2, "the matching dungeon group is kept")
@@ -6885,11 +6890,22 @@ cases["quest_finder_runtime.search_filters_quests_and_keeps_matching_headers"] =
     assert(filtered[2].title == "Beta")
 
     filtered = ns.QuestFinder.FilterEntries(entries, "blackrock")
-    assert(#filtered == 2, "a matching header keeps its quests")
+    assert(#filtered == 3, "a matching header keeps its quests")
     assert(filtered[1].title == "Blackrock Depths")
     assert(filtered[2].title == "Alpha")
+    assert(filtered[3].title == "Gamma")
+    assert(filtered[1].count == 2, "a matching header keeps its full count")
+    assert(filtered[1].subtitle:find("1 available", 1, true),
+        "a matching header reports its available rows")
 
-    assert(#ns.QuestFinder.FilterEntries(entries, "") == 4)
+    filtered = ns.QuestFinder.FilterEntries(entries, "alpha")
+    assert(#filtered == 2, "only the matching quest row is kept")
+    assert(filtered[1].count == 1, "the header count follows the search")
+    assert(filtered[1].subtitle:find("1 quest", 1, true),
+        "the header subtitle follows the search")
+    assert(entries[1].count == 2, "filtering does not mutate the cached header")
+
+    assert(#ns.QuestFinder.FilterEntries(entries, "") == 5)
 end
 
 cases["quest_finder_runtime.show_all_breadcrumbs_includes_completed"] = function()
@@ -7196,6 +7212,84 @@ cases["quest_finder_runtime.all_zone_cap_reports_the_full_total"] = function()
         "other tabs are never capped")
 end
 
+cases["quest_finder_runtime.all_zone_cap_covers_the_available_builder"] = function()
+    ns = {}
+    ns.PlayerMatches = PlayerMatchesStub
+    ns.GetOption = function() return true end
+    ns.IsMapPositionExplored = function() return true end
+    ns.IsQuestFlaggedCompleted = function() return false end
+    ns.IsOnQuest = function() return false end
+    ns.IsQuestAvailable = function() return true end
+    ns.IsQuestAcceptable = function() return true end
+    ns.IsInstanceQuest = function() return false end
+    ns.IsPvPQuest = function() return false end
+    ns.IsBookQuest = function() return false end
+    ns.GetQuestDifficultyRGB = function() return 1, 0.82, 0 end
+    C_Map = {
+        GetBestMapForUnit = function() return 1 end,
+        GetMapInfo = function() return { name = "Zone One", mapType = 3 } end,
+    }
+    C_QuestLog = { GetQuestDifficultyLevel = function() return 50 end }
+    ns.Quests = {}
+    for i = 1, 805 do
+        ns.Quests[i] = {
+            title = string.format("Quest %03d", i),
+            mapID = 1, x = 0.5, y = 0.5, minLevel = 50,
+        }
+    end
+    assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
+    local entries = ns.QuestFinder.AvailableEntries(nil)
+    assert(#entries == 805, "the builder keeps every available quest")
+    local limited = ns.QuestFinder.ApplyAllZoneLimit(entries, 2, nil)
+    assert(limited[1].kind == "notice")
+    assert(limited[1].title:find("Showing first 800 of 805 quests", 1, true),
+        "the rendered list reports the cap and the full total")
+    assert(limited.totalCount == 805)
+end
+
+cases["quest_finder_runtime.zone_rows_disable_pins_without_coordinates"] = function()
+    ns = {}
+    ns.PlayerMatches = PlayerMatchesStub
+    ns.GetOption = function() return true end
+    ns.IsMapPositionExplored = function() return true end
+    ns.IsQuestFlaggedCompleted = function() return false end
+    ns.IsOnQuest = function() return false end
+    ns.IsQuestAvailable = function() return true end
+    ns.IsQuestAcceptable = function() return true end
+    ns.IsInstanceQuest = function() return false end
+    ns.IsPvPQuest = function() return false end
+    ns.IsBookQuest = function() return false end
+    ns.GetQuestDifficultyRGB = function() return 1, 0.82, 0 end
+    C_Map = {
+        GetBestMapForUnit = function() return 1 end,
+        GetMapInfo = function() return { name = "Zone One", mapType = 3 } end,
+    }
+    C_QuestLog = { GetQuestDifficultyLevel = function() return 50 end }
+    ns.Quests = {
+        [1] = { title = "Coordless Quest", mapID = 1, minLevel = 50 },
+    }
+    assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
+    local entry = ns.QuestFinder.ZoneQuestEntries(1)[1]
+    assert(entry.location ~= nil, "the quest still has a map for grouping")
+    assert(entry.pinEnabled == false, "a location without coordinates cannot set a pin")
+
+    ns.Quests[2] = { title = "Dungeon Coordless", mapID = 1, minLevel = 50 }
+    ns.DungeonChains = {
+        order = { "Test Dungeon" },
+        dungeons = {
+            ["Test Dungeon"] = {
+                name = "Test Dungeon",
+                quests = { { id = 2, name = "Dungeon Coordless", mapID = 1 } },
+            },
+        },
+        quests = { [2] = { dungeons = { "Test Dungeon" }, chains = {} } },
+    }
+    local dungeonEntries = ns.QuestFinder.DungeonQuestEntries("Test Dungeon")
+    local dungeonQuest = dungeonEntries[2]
+    assert(dungeonQuest and dungeonQuest.pinEnabled == false,
+        "dungeon rows without coordinates cannot set a pin")
+end
+
 cases["quest_finder_runtime.scroll_resets_only_when_the_view_changes"] = function()
     ns = {}
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
@@ -7399,9 +7493,11 @@ cases["quest_finder_runtime.rows_cap_tags_and_expose_completion"] = function()
     local byTitle = {}
     for i = 1, #zoneEntries do byTitle[zoneEntries[i].title] = zoneEntries[i] end
     assert(byTitle["Complete Quest"].dim == true, "completed rows dim the title")
-    assert(byTitle["Complete Quest"].statusGlyph == "x", "status is not color-only")
+    assert(byTitle["Complete Quest"].subtitle:find("Complete", 1, true),
+        "completed rows keep a readable status label")
     assert(byTitle["Available Quest"].dim == false)
-    assert(byTitle["Available Quest"].statusGlyph == "!", "available rows keep a visible glyph")
+    assert(byTitle["Available Quest"].subtitle:find("Available", 1, true),
+        "available rows keep a readable status label")
 end
 
 cases["quest_item_runtime.falls_back_to_the_quest_log_selection"] = function()
