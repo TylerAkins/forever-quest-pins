@@ -7017,7 +7017,7 @@ cases["quest_finder_runtime.dungeon_chains_are_numbered"] = function()
     assert(not ids[207], "a completed chain step is hidden")
     assert(entries[2].title == "Pre One", "chain steps come before the dungeon quest")
     assert(entries[3].title == "Pre Two", "chain steps keep causal order")
-    assert(entries[2].indent == 36 and entries[4].indent == 18,
+    assert(entries[2].indent == 44 and entries[4].indent == 24,
         "chain steps nest deeper than the dungeon quest")
     assert(entries[2].subtitle:find("Step 1 of 3", 1, true))
     assert(entries[3].subtitle:find("Step 2 of 3", 1, true))
@@ -7327,8 +7327,8 @@ cases["quest_finder_runtime.rows_hide_context_implied_metadata"] = function()
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
 
     local available = ns.QuestFinder.AvailableEntries(1)[1]
-    assert(not available.subtitle:find("Available", 1, true),
-        "the available tab does not repeat the status on every row")
+    assert(available.subtitle:find("Available", 1, true),
+        "available rows keep a readable status")
     assert(not available.subtitle:find("Zone One", 1, true),
         "the selected zone is not repeated on every row")
     assert(available.subtitle:find("[50]", 1, true))
@@ -7336,8 +7336,8 @@ cases["quest_finder_runtime.rows_hide_context_implied_metadata"] = function()
     local breadcrumb = ns.QuestFinder.BreadcrumbEntries(1)[1]
     assert(not breadcrumb.subtitle:find("Breadcrumb", 1, true),
         "the breadcrumb tab does not repeat the tab tag")
-    assert(not breadcrumb.subtitle:find("Available", 1, true),
-        "the default breadcrumb view does not repeat the status")
+    assert(breadcrumb.subtitle:find("Available", 1, true),
+        "breadcrumb rows keep a readable status")
     assert(breadcrumb.subtitle:find("Zone One", 1, true),
         "breadcrumbs keep their start zone")
 

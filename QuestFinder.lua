@@ -15,7 +15,7 @@ local PADDING = 24
 local TAB_HEIGHT = 28
 local TAB_WIDTH = 150
 local ROW_HEIGHT = 52
-local HEADER_HEIGHT = 42
+local HEADER_HEIGHT = 36
 local EMPTY_HEADER_HEIGHT = 72
 local NOTICE_HEIGHT = 56
 local MAX_ALL_ZONE_ROWS = 800
@@ -689,13 +689,25 @@ local function ApplyRowState(row, entry)
 
     if entry.kind == "header" then
         local canCollapse = entry.dungeon and not entry.focused and searchText == ""
+        row.status:Show()
         row.status:SetText(canCollapse and (entry.expanded and "v" or ">") or "")
-        row.status:SetTextColor(entry.r or 1, entry.g or 0.82, entry.b or 0)
+        row.status:SetTextColor(DUNGEON_R, DUNGEON_G, DUNGEON_B)
+        row.statusBar:Show()
+        row.statusBar:SetColorTexture(DUNGEON_R, DUNGEON_G, DUNGEON_B, 0.9)
+        row.divider:Hide()
     elseif entry.kind == "quest" then
-        row.status:SetText(entry.statusGlyph or "")
-        row.status:SetTextColor(entry.statusR or 1, entry.statusG or 1, entry.statusB or 1)
+        row.status:Hide()
+        row.statusBar:Show()
+        local r, g, b = entry.statusR, entry.statusG, entry.statusB
+        if entry.status == L["Available"] then
+            r, g, b = 1, 0.82, 0
+        end
+        row.statusBar:SetColorTexture(r or 1, g or 1, b or 1, 0.9)
+        row.divider:Show()
     else
-        row.status:SetText("")
+        row.status:Hide()
+        row.statusBar:Hide()
+        row.divider:Hide()
     end
 
     if row.pin then
@@ -723,14 +735,14 @@ local function SetRowText(row, entry)
     row.meta:SetText(entry.subtitle or "")
 
     if entry.kind == "header" then
-        row.title:SetFontObject(entry.empty and "GameFontNormal" or "GameFontNormalLarge")
+        row.title:SetFontObject("GameFontNormal")
         row.title:SetWordWrap(entry.empty == true)
         row.title:SetTextColor(entry.r or 1, entry.g or 0.82, entry.b or 0)
         row.status:ClearAllPoints()
         row.status:SetPoint("TOPLEFT", 12, -5)
         row.title:SetPoint("TOPLEFT", entry.dungeon and 30 or 12, -4)
         row.title:SetPoint("TOPRIGHT", -12, -4)
-        row.title:SetHeight(entry.empty and 34 or 22)
+        row.title:SetHeight(entry.empty and 34 or 18)
         row.meta:SetWordWrap(entry.empty == true)
         row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -2)
         row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -2)
@@ -764,15 +776,15 @@ local function SetRowText(row, entry)
             r, g, b = 0.58, 0.58, 0.58
         end
         row.title:SetTextColor(r or 1, g or 0.82, b or 0)
-        row.title:SetPoint("TOPLEFT", 34 + indent, -4)
-        row.title:SetPoint("TOPRIGHT", -66, -4)
+        row.title:SetPoint("TOPLEFT", 16 + indent, -4)
+        row.title:SetPoint("TOPRIGHT", -32, -4)
         row.title:SetHeight(24)
         row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -1)
         row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -1)
         row.meta:SetTextColor(0.72, 0.72, 0.72)
         row.rail:ClearAllPoints()
-        row.rail:SetPoint("TOPLEFT", 30 + indent, -4)
-        row.rail:SetPoint("BOTTOMLEFT", 30 + indent, 4)
+        row.rail:SetPoint("TOPLEFT", 10 + indent, -4)
+        row.rail:SetPoint("BOTTOMLEFT", 10 + indent, 4)
         row.rail:SetWidth(1)
     end
 
@@ -846,14 +858,27 @@ local function CreateRow(index)
     row.selected = row:CreateTexture(nil, "ARTWORK")
     row.selected:SetPoint("TOPLEFT", 0, 0)
     row.selected:SetPoint("BOTTOMLEFT", 0, 0)
-    row.selected:SetWidth(3)
+    row.selected:SetWidth(4)
     row.selected:SetColorTexture(1, 0.82, 0, 0.9)
     row.selected:Hide()
 
+    row.statusBar = row:CreateTexture(nil, "ARTWORK")
+    row.statusBar:SetPoint("TOPLEFT", 4, 0)
+    row.statusBar:SetPoint("BOTTOMLEFT", 4, 0)
+    row.statusBar:SetWidth(3)
+    row.statusBar:Hide()
+
     row.status = row:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    row.status:SetPoint("LEFT", 12, 0)
+    row.status:SetPoint("TOPLEFT", 12, -5)
     row.status:SetWidth(16)
     row.status:SetJustifyH("CENTER")
+
+    row.divider = row:CreateTexture(nil, "BACKGROUND")
+    row.divider:SetPoint("BOTTOMLEFT", 0, 0)
+    row.divider:SetPoint("BOTTOMRIGHT", 0, 0)
+    row.divider:SetHeight(1)
+    row.divider:SetColorTexture(1, 1, 1, 0.05)
+    row.divider:Hide()
 
     row.rail = row:CreateTexture(nil, "ARTWORK")
     row.rail:SetColorTexture(0.8, 0.61, 0.3, 0.35)
@@ -868,7 +893,7 @@ local function CreateRow(index)
     row.meta:SetWordWrap(false)
 
     row.pin = CreateFrame("Button", nil, row, "BackdropTemplate")
-    row.pin:SetSize(56, 18)
+    row.pin:SetSize(22, 22)
     row.pin:SetPoint("RIGHT", -6, 0)
     row.pin:EnableMouse(true)
     row.pin:RegisterForClicks("LeftButtonUp")
@@ -878,16 +903,25 @@ local function CreateRow(index)
         edgeSize = 1,
     })
     row.pin:SetBackdropColor(0.08, 0.06, 0.04, 0.9)
-    row.pin:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.55)
-    row.pin.text = row.pin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.pin.text:SetPoint("CENTER", 0, 0)
-    row.pin.text:SetText(L["Pin"])
-    row.pin.text:SetTextColor(0.92, 0.82, 0.58)
+    row.pin:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.45)
+    row.pin.icon = row.pin:CreateTexture(nil, "ARTWORK")
+    row.pin.icon:SetSize(16, 16)
+    row.pin.icon:SetPoint("CENTER", 0, 0)
+    row.pin.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
     row.pin:SetScript("OnEnter", function(self)
         self:SetBackdropBorderColor(1, 0.82, 0, 0.95)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(L["Pin"], 1, 0.82, 0)
+            GameTooltip:AddLine(L["Click to set a Blizzard map pin."], 1, 1, 1, true)
+            GameTooltip:Show()
+        end
     end)
     row.pin:SetScript("OnLeave", function(self)
-        self:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.55)
+        self:SetBackdropBorderColor(0.8, 0.61, 0.3, 0.45)
+        if GameTooltip then
+            GameTooltip:Hide()
+        end
     end)
     row.pin:SetScript("OnClick", function(self)
         local parent = self:GetParent()
@@ -1121,9 +1155,7 @@ local function BreadcrumbEntries(mapID, includeAll)
         if group.level then
             pieces[#pieces + 1] = "[" .. group.level .. "]"
         end
-        if includeAll or status ~= L["Available"] then
-            pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
-        end
+        pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
         pieces[#pieces + 1] = "|cff9d9d9d" .. startText .. "|r"
         if #group.startLocations > 1 then
             pieces[#pieces + 1] = "|cff9d9d9d(" .. (#group.startLocations) .. " "
@@ -1207,6 +1239,7 @@ local function AvailableEntries(mapID)
                 if level then
                     pieces[#pieces + 1] = "[" .. level .. "]"
                 end
+                pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
                 if mapID == nil or location.mapID ~= mapID then
                     pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
                 end
@@ -1513,7 +1546,7 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
                 statusG = stepG,
                 statusB = stepB,
                 dim = stepStatus == L["Complete"],
-                indent = 36,
+                indent = 44,
                 rail = true,
                 chainStep = index,
                 chainTotal = total,
@@ -1570,7 +1603,7 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
         statusG = statusG,
         statusB = statusB,
         dim = status == L["Complete"],
-        indent = 18,
+        indent = 24,
         chainStep = total,
         chainTotal = total,
         tooltip = tooltip,
@@ -1633,8 +1666,8 @@ local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, e
         expanded = expanded,
         focused = focused,
         count = totalCount,
-        r = DUNGEON_R, g = DUNGEON_G, b = DUNGEON_B,
-        bgR = DUNGEON_R, bgG = DUNGEON_G, bgB = DUNGEON_B, bgA = 0.05,
+        r = 1, g = 0.90, b = 0.75,
+        bgR = 0.14, bgG = 0.10, bgB = 0.06, bgA = 0.5,
     }
 end
 
@@ -2833,6 +2866,17 @@ local function EnsureFrame()
     scrollChild:SetHeight(1)
     scroll:SetScrollChild(scrollChild)
     panel.scrollChild = scrollChild
+
+    local listBackground = panel:CreateTexture(nil, "BACKGROUND", nil, -6)
+    listBackground:SetPoint("TOPLEFT", PADDING - 4, -132)
+    listBackground:SetPoint("BOTTOMRIGHT", -40, 52)
+    listBackground:SetColorTexture(0.03, 0.025, 0.02, 0.6)
+
+    local listTop = panel:CreateTexture(nil, "ARTWORK")
+    listTop:SetPoint("TOPLEFT", PADDING - 4, -132)
+    listTop:SetPoint("TOPRIGHT", -40, -132)
+    listTop:SetHeight(1)
+    listTop:SetColorTexture(1, 0.82, 0, 0.18)
 
     local divider = panel:CreateTexture(nil, "ARTWORK")
     divider:SetPoint("BOTTOMLEFT", PADDING, 44)
