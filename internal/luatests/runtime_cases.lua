@@ -7267,11 +7267,20 @@ cases["quest_finder_runtime.zone_rows_disable_pins_without_coordinates"] = funct
     C_QuestLog = { GetQuestDifficultyLevel = function() return 50 end }
     ns.Quests = {
         [1] = { title = "Coordless Quest", mapID = 1, minLevel = 50 },
+        [3] = { title = "Located Quest", mapID = 1, x = 10, y = 20, minLevel = 50 },
     }
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
-    local entry = ns.QuestFinder.ZoneQuestEntries(1)[1]
-    assert(entry.location ~= nil, "the quest still has a map for grouping")
-    assert(entry.pinEnabled == false, "a location without coordinates cannot set a pin")
+    local entries = ns.QuestFinder.ZoneQuestEntries(1)
+    local byTitle = {}
+    for i = 1, #entries do
+        byTitle[entries[i].title] = entries[i]
+    end
+    local coordless = byTitle["Coordless Quest"]
+    assert(coordless and coordless.location ~= nil,
+        "the quest still has a map for grouping")
+    assert(coordless.pinEnabled == false, "a location without coordinates cannot set a pin")
+    assert(byTitle["Located Quest"] and byTitle["Located Quest"].pinEnabled == true,
+        "percent coordinates keep the pin enabled")
 
     ns.Quests[2] = { title = "Dungeon Coordless", mapID = 1, minLevel = 50 }
     ns.DungeonChains = {

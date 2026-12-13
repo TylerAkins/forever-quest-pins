@@ -236,12 +236,13 @@ local function QuestLocations(questID, data)
 end
 
 local function HasCoordinates(location)
+    -- QuestieDB and DungeonChains store coordinates as percentages (0-100).
     return location ~= nil
         and type(location.mapID) == "number"
         and type(location.x) == "number"
         and type(location.y) == "number"
-        and location.x >= 0 and location.x <= 1
-        and location.y >= 0 and location.y <= 1
+        and location.x >= 0 and location.x <= 100
+        and location.y >= 0 and location.y <= 100
 end
 
 local function HasAnyCoordinates(locations)
