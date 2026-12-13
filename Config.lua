@@ -663,6 +663,9 @@ function ns.SetOption(key, value)
             ns.DisableSparkleSetting()
         end
     end
+    if ns.InvalidateQuestFinderCache then
+        ns.InvalidateQuestFinderCache()
+    end
     if ns.RequestRefresh then
         ns.RequestRefresh("settings")
     end
