@@ -3,8 +3,9 @@ local L = ns.L or setmetatable({}, { __index = function(_, key) return key end }
 
 -- Quest Finder is a Blizzard-dialog-styled window with three views:
 -- breadcrumbs, quests available in a zone, and dungeon quests with their
--- required pre-quest chains. Every quest row sets a Blizzard map pin through
--- ns.TrackQuest, so it uses the player's configured waypoint provider.
+-- required pre-quest chains. Rows with a usable start location set a Blizzard
+-- map pin through ns.TrackQuest, so they use the player's configured waypoint
+-- provider.
 
 local FRAME_WIDTH = 780
 local FRAME_HEIGHT = 580
