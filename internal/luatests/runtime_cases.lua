@@ -7236,6 +7236,20 @@ cases["quest_finder_runtime.header_only_lists_are_not_empty"] = function()
         "a focused dungeon with no player rows shows the empty state")
 end
 
+cases["quest_finder_runtime.unregister_tab_events_uses_the_tab_as_self"] = function()
+    ns = {}
+    assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
+    local called = false
+    local tab = {}
+    tab.UnregisterAllEvents = function(self)
+        assert(self == tab, "UnregisterAllEvents must receive the tab as self")
+        called = true
+    end
+    ns.QuestFinder.UnregisterTabEvents(tab)
+    assert(called)
+    ns.QuestFinder.UnregisterTabEvents({})
+end
+
 cases["quest_finder_runtime.current_zone_changes_the_view_key"] = function()
     ns = {}
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)

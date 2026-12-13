@@ -2227,6 +2227,12 @@ local function SavePosition(panel)
     end
 end
 
+local function UnregisterTabEvents(tab)
+    if tab and tab.UnregisterAllEvents then
+        tab:UnregisterAllEvents()
+    end
+end
+
 local function LayoutFrame(panel)
     local uiWidth = UIParent and UIParent:GetWidth() or FRAME_WIDTH
     local uiHeight = UIParent and UIParent:GetHeight() or FRAME_HEIGHT
@@ -2310,9 +2316,7 @@ local function EnsureFrame()
             tab = CreateFrame("Button", "ForeverQuestPinsQuestFinderTab" .. i, panel, "UIPanelButtonTemplate")
             tab:SetSize(TAB_WIDTH, TAB_HEIGHT)
         end
-        if tab.UnregisterAllEvents then
-            tab.UnregisterAllEvents()
-        end
+        UnregisterTabEvents(tab)
         if tab.Text then
             tab.Text:SetText(tabNames[i])
         else
@@ -2593,6 +2597,7 @@ ns.QuestFinder = {
     ApplyScrollState = ApplyScrollState,
     ViewKey = ViewKey,
     ViewKeyFor = ViewKeyFor,
+    UnregisterTabEvents = UnregisterTabEvents,
     ZoneSelectionKey = ZoneSelectionKey,
     InvalidateEntryCache = function()
         InvalidateEntryCache()
