@@ -8,12 +8,18 @@ local L = ns.L or setmetatable({}, { __index = function(_, key) return key end }
 
 local FRAME_WIDTH = 780
 local FRAME_HEIGHT = 580
+local MIN_FRAME_WIDTH = 560
+local MIN_FRAME_HEIGHT = 420
+local SCREEN_MARGIN = 24
 local PADDING = 24
 local TAB_HEIGHT = 28
 local TAB_WIDTH = 150
-local ROW_HEIGHT = 44
-local HEADER_HEIGHT = 38
+local ROW_HEIGHT = 64
+local HEADER_HEIGHT = 36
+local EMPTY_HEADER_HEIGHT = 72
+local NOTICE_HEIGHT = 56
 local MAX_ALL_ZONE_ROWS = 800
+local MAX_VISIBLE_TAGS = 3
 
 local DUNGEON_R, DUNGEON_G, DUNGEON_B = 1.00, 0.32, 0.08
 local REPEATABLE_R, REPEATABLE_G, REPEATABLE_B = 0.12, 0.72, 1.00
@@ -30,9 +36,17 @@ local searchText = ""
 local searchRefreshToken = 0
 local progressToken = 0
 local showAll = { false, false, false }
+local expandedDungeons = {}
+local pinnedQuestID
+local lastViewKey
+local entryCache = {}
 local RefreshRows
+local SelectZone
 local SelectDungeon
 local ScheduleSearchRefresh
+local InvalidateEntryCache
+local UpdateRowSelection
+local DungeonLabel
 
 local mapInfoCache = {}
 
@@ -446,6 +460,24 @@ local function GroupStatusOrder(status)
     return 5
 end
 
+local function GroupQuestStatus(group, includeAll)
+    local bestStatus, bestR, bestG, bestB, bestReason, bestOrder
+    for i = 1, #group.questIDs do
+        local questID = group.questIDs[i]
+        local data = ns.Quests and ns.Quests[questID]
+        local status, r, g, b, reason = QuestStatus(questID, data, includeAll)
+        local order = GroupStatusOrder(status)
+        if not bestOrder or order < bestOrder then
+            bestStatus, bestR, bestG, bestB, bestReason, bestOrder =
+                status, r, g, b, reason, order
+        end
+    end
+    if not bestStatus then
+        return QuestStatus(group.questID, group.data, includeAll)
+    end
+    return bestStatus, bestR, bestG, bestB, bestReason
+end
+
 local function QuestTagParts(questID, data)
     local parts = {}
     if ns.IsInstanceQuest and ns.IsInstanceQuest(questID, data) then
@@ -478,15 +510,56 @@ local function QuestTagParts(questID, data)
     return parts
 end
 
+local function ColorTag(part)
+    return string.format("|cff%02x%02x%02x%s|r",
+        math.floor(part[2] * 255), math.floor(part[3] * 255), math.floor(part[4] * 255),
+        tostring(part[1]))
+end
+
 local function TagText(parts)
     local text = {}
     for i = 1, #parts do
-        local part = parts[i]
-        text[#text + 1] = string.format("|cff%02x%02x%02x%s|r",
-            math.floor(part[2] * 255), math.floor(part[3] * 255), math.floor(part[4] * 255),
-            tostring(part[1]))
+        text[#text + 1] = ColorTag(parts[i])
     end
     return table.concat(text, " |cff6b6b6b·|r ")
+end
+
+local function VisibleTagText(parts)
+    local text = {}
+    local limit = math.min(#parts, MAX_VISIBLE_TAGS)
+    for i = 1, limit do
+        text[#text + 1] = ColorTag(parts[i])
+    end
+    if #parts > limit then
+        text[#text + 1] = string.format("|cff9d9d9d+%d|r", #parts - limit)
+    end
+    return table.concat(text, " |cff6b6b6b·|r ")
+end
+
+local function StatusGlyph(status)
+    if status == L["In log"] then
+        return "+"
+    end
+    if status == L["Available"] then
+        return "!"
+    end
+    if status == L["Unavailable"] then
+        return "-"
+    end
+    if status == L["Complete"] then
+        return "x"
+    end
+    return "?"
+end
+
+local function MetaLine(pieces)
+    local text = {}
+    for i = 1, #pieces do
+        if pieces[i] and pieces[i] ~= "" then
+            text[#text + 1] = pieces[i]
+        end
+    end
+    return table.concat(text, "  |cff6b6b6b·|r  ")
 end
 
 local function ChainText(questID)
@@ -530,6 +603,8 @@ local function SetPinAt(entry, location)
     }
     local ok, message = ns.TrackQuest(entry.questID, data, true)
     if ok then
+        pinnedQuestID = entry.questID
+        UpdateRowSelection()
         SetStatus((L["Map pin set for %s."]):format(entry.title or tostring(entry.questID)))
     else
         SetStatus(message or L["Could not create a map pin for this quest."], true)
@@ -560,12 +635,7 @@ local function UniqueLocationsByMap(locations)
 end
 
 local function SetPin(entry, owner)
-    if not entry or not entry.questID then
-        return
-    end
-    if entry.insideDungeon then
-        SetStatus((L["%s starts inside the dungeon, so a map pin is not available."]):format(
-            entry.title or tostring(entry.questID)), true)
+    if not entry or not entry.questID or entry.pinEnabled == false then
         return
     end
     local locations = entry.locations
@@ -573,7 +643,6 @@ local function SetPin(entry, owner)
         locations = entry.location and { entry.location } or {}
     end
     if #locations == 0 then
-        SetStatus((L["No map location is available for %s."]):format(entry.title or tostring(entry.questID)), true)
         return
     end
     local choices = UniqueLocationsByMap(locations)
@@ -605,30 +674,114 @@ local function ScrollBy(delta)
     scroll:SetVerticalScroll(math.max(0, math.min(range, value)))
 end
 
+local function ApplyRowState(row, entry)
+    local pinned = entry.questID ~= nil and entry.questID == pinnedQuestID
+    if pinned then
+        row.bg:SetColorTexture(1, 0.82, 0, 0.14)
+    else
+        row.bg:SetColorTexture(entry.bgR or 0, entry.bgG or 0, entry.bgB or 0, entry.bgA or 0)
+    end
+    row.selected:SetShown(pinned and entry.kind == "quest")
+
+    if entry.kind == "header" then
+        local canCollapse = entry.dungeon and not entry.focused and searchText == ""
+        row.status:SetText(canCollapse and (entry.expanded and "v" or ">") or "")
+        row.status:SetTextColor(entry.r or 1, entry.g or 0.82, entry.b or 0)
+    elseif entry.kind == "quest" then
+        row.status:SetText(entry.statusGlyph or "")
+        row.status:SetTextColor(entry.statusR or 1, entry.statusG or 1, entry.statusB or 1)
+    else
+        row.status:SetText("")
+    end
+
+    if row.pin then
+        local showPin = entry.kind == "quest"
+        row.pin:SetShown(showPin)
+        if showPin then
+            local enabled = entry.pinEnabled ~= false
+            row.pin:SetEnabled(enabled)
+            row.pin:SetAlpha(enabled and 1 or 0.35)
+        end
+    end
+
+    row.rail:SetShown(entry.rail == true)
+end
+
 local function SetRowText(row, entry)
-    local title = entry.title or ""
     local indent = entry.indent or 0
     row.title:ClearAllPoints()
-    row.subtitle:ClearAllPoints()
-    row.title:SetText(title)
-    row.subtitle:SetText(entry.subtitle or "")
-    row.bg:SetColorTexture(entry.bgR or 0, entry.bgG or 0, entry.bgB or 0, entry.bgA or 0)
+    row.meta:ClearAllPoints()
+    local wrappedMeta = entry.kind == "quest"
+        or (entry.kind == "header" and entry.empty == true)
+    row.meta:SetWordWrap(wrappedMeta)
+    row.meta:SetHeight(wrappedMeta and 30 or 12)
+    row.title:SetText(entry.title or "")
+    row.meta:SetText(entry.subtitle or "")
+
     if entry.kind == "header" then
+        row.title:SetWordWrap(entry.empty == true)
         row.title:SetTextColor(entry.r or 1, entry.g or 0.82, entry.b or 0)
-        row.title:SetPoint("TOPLEFT", 12, -5)
-        row.title:SetPoint("TOPRIGHT", -12, -5)
-        row.subtitle:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -1)
-        row.subtitle:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -1)
+        row.title:SetPoint("TOPLEFT", entry.dungeon and 30 or 12, -4)
+        row.title:SetPoint("TOPRIGHT", -12, -4)
+        row.title:SetHeight(entry.empty and 34 or 18)
+        row.meta:SetWordWrap(entry.empty == true)
+        row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -2)
+        row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -2)
+        row.meta:SetTextColor(0.72, 0.72, 0.72)
+    elseif entry.kind == "notice" then
+        row.title:SetWordWrap(true)
+        row.title:SetTextColor(1, 0.82, 0)
+        row.title:SetPoint("TOPLEFT", 12, -6)
+        row.title:SetPoint("TOPRIGHT", -12, -6)
+        row.title:SetHeight(40)
+        row.meta:SetText("")
+    elseif entry.kind == "action" then
+        row.title:SetWordWrap(false)
+        row.title:SetTextColor(0.4, 0.85, 1)
+        row.title:SetPoint("LEFT", 12, 0)
+        row.title:SetPoint("RIGHT", -12, 0)
+        row.title:SetHeight(20)
+        row.meta:SetText("")
     else
-        row.title:SetPoint("TOPLEFT", 12 + indent, -7)
-        row.title:SetPoint("TOPRIGHT", -12, -7)
-        row.subtitle:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -2)
-        row.subtitle:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -2)
+        row.title:SetWordWrap(true)
+        if row.title.SetMaxLines then
+            pcall(row.title.SetMaxLines, row.title, 2)
+        end
         local r, g, b = ns.GetQuestDifficultyRGB(entry.level)
-        if entry.kind == "dungeon" then
-            r, g, b = DUNGEON_R, DUNGEON_G, DUNGEON_B
+        if entry.dim then
+            r, g, b = 0.58, 0.58, 0.58
         end
         row.title:SetTextColor(r or 1, g or 0.82, b or 0)
+        row.title:SetPoint("TOPLEFT", 34 + indent, -4)
+        row.title:SetPoint("TOPRIGHT", -72, -4)
+        row.title:SetHeight(28)
+        row.meta:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -1)
+        row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -1)
+        row.meta:SetTextColor(0.72, 0.72, 0.72)
+        row.rail:ClearAllPoints()
+        row.rail:SetPoint("TOPLEFT", 30 + indent, -4)
+        row.rail:SetPoint("BOTTOMLEFT", 30 + indent, 4)
+        row.rail:SetWidth(1)
+    end
+
+    ApplyRowState(row, entry)
+end
+
+local function RunEntryAction(entry)
+    if entry.action == "clearSearch" then
+        if frame and frame.search then
+            frame.search:SetText("")
+            frame.search:SetFocus()
+        end
+        searchText = ""
+        RefreshRows()
+    elseif entry.action == "showAll" then
+        showAll[activeTab] = true
+        RefreshRows()
+    elseif entry.action == "allDungeons" then
+        SelectDungeon(nil)
+    elseif entry.action == "allZones" then
+        SelectZone("all")
     end
 end
 
@@ -640,18 +793,48 @@ local function CreateRow(index)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:EnableMouse(true)
     row:EnableMouseWheel(true)
+    row:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    row:SetBackdropBorderColor(1, 0.82, 0, 0)
 
     row.bg = row:CreateTexture(nil, "BACKGROUND")
     row.bg:SetAllPoints()
     row.bg:SetColorTexture(0, 0, 0, 0)
 
+    row.selected = row:CreateTexture(nil, "ARTWORK")
+    row.selected:SetPoint("TOPLEFT", 0, 0)
+    row.selected:SetPoint("BOTTOMLEFT", 0, 0)
+    row.selected:SetWidth(3)
+    row.selected:SetColorTexture(1, 0.82, 0, 0.9)
+    row.selected:Hide()
+
+    row.status = row:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    row.status:SetPoint("LEFT", 12, 0)
+    row.status:SetWidth(16)
+    row.status:SetJustifyH("CENTER")
+
+    row.rail = row:CreateTexture(nil, "ARTWORK")
+    row.rail:SetColorTexture(0.8, 0.61, 0.3, 0.35)
+    row.rail:Hide()
+
     row.title = row:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     row.title:SetJustifyH("LEFT")
-    row.title:SetWordWrap(false)
+    row.title:SetWordWrap(true)
 
-    row.subtitle = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    row.subtitle:SetJustifyH("LEFT")
-    row.subtitle:SetWordWrap(false)
+    row.meta = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    row.meta:SetJustifyH("LEFT")
+    row.meta:SetWordWrap(false)
+
+    row.pin = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.pin:SetSize(64, 20)
+    row.pin:SetPoint("RIGHT", -4, 0)
+    row.pin:SetText(L["Pin"])
+    row.pin:SetScript("OnClick", function(self)
+        local parent = self:GetParent()
+        if parent and parent.entry then
+            SetPin(parent.entry, parent)
+        end
+    end)
+    row.pin:Hide()
 
     row.hover = row:CreateTexture(nil, "HIGHLIGHT")
     row.hover:SetAllPoints()
@@ -663,9 +846,15 @@ local function CreateRow(index)
             return
         end
         if entry.kind == "header" then
-            if entry.dungeon then
-                SelectDungeon(entry.dungeon)
+            if entry.dungeon and activeTab == 3 and dungeonSelection == nil
+                and searchText == "" then
+                expandedDungeons[entry.dungeon] = not expandedDungeons[entry.dungeon]
+                RefreshRows()
             end
+            return
+        end
+        if entry.kind == "action" then
+            RunEntryAction(entry)
             return
         end
         if entry.kind == "quest" then
@@ -675,7 +864,9 @@ local function CreateRow(index)
                 ns.ShowWowheadQuestURL(entry.questID)
                 return
             end
-            SetPin(entry, self)
+            if entry.pinEnabled ~= false then
+                SetPin(entry, self)
+            end
         end
     end)
     row:SetScript("OnMouseWheel", function(_, delta)
@@ -686,7 +877,7 @@ local function CreateRow(index)
         if not entry or not GameTooltip then
             return
         end
-        if entry.kind == "header" and not entry.dungeon then
+        if entry.kind == "action" then
             return
         end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -694,20 +885,26 @@ local function CreateRow(index)
         if entry.subtitle and entry.subtitle ~= "" then
             GameTooltip:AddLine(entry.subtitle, 1, 1, 1, true)
         end
+        if entry.tagText then
+            GameTooltip:AddLine(entry.tagText, 1, 1, 1, true)
+        end
         if entry.tooltip then
             GameTooltip:AddLine(entry.tooltip, 1, 1, 1, true)
         end
         if entry.kind == "header" then
-            if entry.dungeon then
-                GameTooltip:AddLine(L["Click to show this dungeon's full quest list and chains."], 0.8, 0.8, 0.8, true)
+            if entry.dungeon and activeTab == 3 and dungeonSelection == nil
+                and searchText == "" then
+                GameTooltip:AddLine(entry.expanded
+                    and L["Click to collapse this dungeon."]
+                    or L["Click to expand this dungeon."], 0.8, 0.8, 0.8)
             end
         elseif entry.insideDungeon then
             -- The reason is already in entry.tooltip.
         elseif entry.multiLocation then
             GameTooltip:AddLine(L["Click to choose a start zone."], 0.8, 0.8, 0.8)
-        elseif entry.location then
+        elseif entry.pinEnabled ~= false and entry.location then
             GameTooltip:AddLine(L["Click to set a Blizzard map pin."], 0.8, 0.8, 0.8)
-        else
+        elseif entry.kind == "quest" then
             GameTooltip:AddLine(L["No map location is available for this quest."], 0.8, 0.6, 0.6, true)
         end
         if entry.kind == "quest" and entry.questID and ns.ShowWowheadQuestURL then
@@ -723,6 +920,15 @@ local function CreateRow(index)
 
     rows[index] = row
     return row
+end
+
+UpdateRowSelection = function()
+    for i = 1, #rows do
+        local row = rows[i]
+        if row:IsShown() and row.entry then
+            SetRowText(row, row.entry)
+        end
+    end
 end
 
 local function HideRowsFrom(count)
@@ -823,16 +1029,6 @@ local function BreadcrumbEntries(mapID, includeAll)
                     if not group.level then
                         group.level = QuestLevel(questID, data)
                     end
-                    if includeAll then
-                        local status, statusR, statusG, statusB, statusReason = QuestStatus(questID, data, true)
-                        local order = GroupStatusOrder(status)
-                        if not group.statusOrder or order < group.statusOrder then
-                            group.status = status
-                            group.statusR, group.statusG, group.statusB = statusR, statusG, statusB
-                            group.statusReason = statusReason
-                            group.statusOrder = order
-                        end
-                    end
                     for i = 1, #startLocations do
                         local location = startLocations[i]
                         local locationKey = location.mapID .. ":" .. location.x .. ":" .. location.y
@@ -864,24 +1060,10 @@ local function BreadcrumbEntries(mapID, includeAll)
             end
         end
         local parts = QuestTagParts(group.questID, group.data)
+        local status, statusR, statusG, statusB, statusReason = GroupQuestStatus(
+            group, includeAll)
         local startNames = StartZoneNames(group.startLocations)
         local startText = #startNames > 0 and table.concat(startNames, ", ") or L["No start map"]
-        local subtitle
-        if includeAll and group.status then
-            subtitle = ColorText(group.status, group.statusR, group.statusG, group.statusB)
-                .. "  |cff9d9d9d" .. startText .. "|r"
-        else
-            subtitle = startText
-        end
-        if #group.startLocations > 1 then
-            subtitle = subtitle .. " |cff9d9d9d(" .. (#group.startLocations) .. " " .. L["locations"] .. ")|r"
-        end
-        if group.level then
-            subtitle = "[" .. group.level .. "] " .. subtitle
-        end
-        if #parts > 0 then
-            subtitle = subtitle .. "  " .. TagText(parts)
-        end
         local targetNames = ZoneNamesForMaps(group.targetMaps)
         local visibleTargets = {}
         local startNameSet = {}
@@ -893,12 +1075,25 @@ local function BreadcrumbEntries(mapID, includeAll)
                 visibleTargets[#visibleTargets + 1] = targetNames[i]
             end
         end
+        local pieces = {}
+        if group.level then
+            pieces[#pieces + 1] = "[" .. group.level .. "]"
+        end
+        pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
+        pieces[#pieces + 1] = "|cff9d9d9d" .. startText .. "|r"
+        if #group.startLocations > 1 then
+            pieces[#pieces + 1] = "|cff9d9d9d(" .. (#group.startLocations) .. " "
+                .. L["locations"] .. ")|r"
+        end
+        if #parts > 0 then
+            pieces[#pieces + 1] = VisibleTagText(parts)
+        end
         if #visibleTargets > 0 then
-            subtitle = subtitle .. "  |cff9d9d9d"
+            pieces[#pieces + 1] = "|cff9d9d9d"
                 .. string.format(L["Leads to %s"], table.concat(visibleTargets, ", ")) .. "|r"
         end
         if insideDungeon then
-            subtitle = subtitle .. "  |cff9d9d9d" .. L["In dungeon"] .. "|r"
+            pieces[#pieces + 1] = "|cff9d9d9d" .. L["In dungeon"] .. "|r"
         end
         local tooltipParts = {}
         local chain = ChainText(group.questID)
@@ -909,8 +1104,8 @@ local function BreadcrumbEntries(mapID, includeAll)
             tooltipParts[#tooltipParts + 1] = string.format(L["Leads to %s."],
                 table.concat(targetNames, ", "))
         end
-        if includeAll and group.statusReason then
-            tooltipParts[#tooltipParts + 1] = UnavailableReason(group.statusReason)
+        if statusReason then
+            tooltipParts[#tooltipParts + 1] = UnavailableReason(statusReason)
         end
         if insideDungeon then
             tooltipParts[#tooltipParts + 1] =
@@ -921,12 +1116,20 @@ local function BreadcrumbEntries(mapID, includeAll)
             questID = group.questID,
             questIDs = group.questIDs,
             title = group.title,
-            subtitle = subtitle,
+            subtitle = MetaLine(pieces),
             level = group.level,
             location = location,
             locations = group.startLocations,
             multiLocation = #UniqueLocationsByMap(group.startLocations) > 1,
             insideDungeon = insideDungeon,
+            pinEnabled = not insideDungeon and #group.startLocations > 0,
+            status = status,
+            statusGlyph = StatusGlyph(status),
+            statusR = statusR,
+            statusG = statusG,
+            statusB = statusB,
+            dim = status == L["Complete"],
+            tagText = #parts > MAX_VISIBLE_TAGS and TagText(parts) or nil,
             tooltip = #tooltipParts > 0 and table.concat(tooltipParts, "\n") or nil,
         }
     end
@@ -940,7 +1143,6 @@ local function BreadcrumbEntries(mapID, includeAll)
 end
 local function AvailableEntries(mapID)
     local entries = {}
-    local scanned = 0
     for questID, data in pairs(ns.Quests or {}) do
         if IsFinderAvailable(questID, data) then
             local locations = QuestLocations(questID, data)
@@ -956,41 +1158,49 @@ local function AvailableEntries(mapID)
                 local insideDungeon = IsDungeonMap(location.mapID)
                 local level = QuestLevel(questID, data)
                 local parts = QuestTagParts(questID, data)
-                local subtitle = MapName(location.mapID)
+                local status, statusR, statusG, statusB = QuestStatus(questID, data, false)
+                local pieces = {}
                 if level then
-                    subtitle = "[" .. level .. "] " .. subtitle
+                    pieces[#pieces + 1] = "[" .. level .. "]"
                 end
+                pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
+                pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
                 if #parts > 0 then
-                    subtitle = subtitle .. "  " .. TagText(parts)
+                    pieces[#pieces + 1] = VisibleTagText(parts)
                 end
                 local chain = ChainText(questID)
                 if chain then
-                    subtitle = subtitle .. "  " .. chain
+                    pieces[#pieces + 1] = chain
                 end
                 if insideDungeon then
-                    subtitle = subtitle .. "  |cff9d9d9d" .. L["In dungeon"] .. "|r"
+                    pieces[#pieces + 1] = "|cff9d9d9d" .. L["In dungeon"] .. "|r"
                 end
                 AddEntry(entries, {
                     kind = "quest",
                     questID = questID,
                     title = data.title or ns.GetQuestTitle(questID) or tostring(questID),
-                    subtitle = subtitle,
+                    subtitle = MetaLine(pieces),
                     level = level,
                     location = location,
                     locations = usable,
                     multiLocation = #UniqueLocationsByMap(usable) > 1,
                     insideDungeon = insideDungeon,
+                    pinEnabled = not insideDungeon,
+                    status = status,
+                    statusGlyph = StatusGlyph(status),
+                    statusR = statusR,
+                    statusG = statusG,
+                    statusB = statusB,
+                    dim = status == L["Complete"],
+                    tagText = #parts > MAX_VISIBLE_TAGS and TagText(parts) or nil,
                     tooltip = insideDungeon
                         and L["This quest starts inside the dungeon, so a map pin is not available."]
                         or nil,
                 })
-                scanned = scanned + 1
-                if mapID == nil and scanned >= MAX_ALL_ZONE_ROWS then
-                    break
-                end
             end
         end
     end
+    entries.totalCount = #entries
     table.sort(entries, function(a, b)
         local aLevel = a.level or 999
         local bLevel = b.level or 999
@@ -1127,17 +1337,18 @@ local function ZoneQuestEntries(mapID)
             local status, statusR, statusG, statusB, statusReason = QuestStatus(questID, data, true)
             local level = QuestLevel(questID, data)
             local parts = QuestTagParts(questID, data)
-            local subtitle = ColorText(status, statusR, statusG, statusB)
+            local pieces = {}
             if level then
-                subtitle = "[" .. level .. "] " .. subtitle
+                pieces[#pieces + 1] = "[" .. level .. "]"
             end
-            subtitle = subtitle .. "  |cff9d9d9d"
+            pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
+            pieces[#pieces + 1] = "|cff9d9d9d"
                 .. (location and MapName(location.mapID) or L["No start map"]) .. "|r"
             if #parts > 0 then
-                subtitle = subtitle .. "  " .. TagText(parts)
+                pieces[#pieces + 1] = VisibleTagText(parts)
             end
             if insideDungeon then
-                subtitle = subtitle .. "  |cff9d9d9d" .. L["In dungeon"] .. "|r"
+                pieces[#pieces + 1] = "|cff9d9d9d" .. L["In dungeon"] .. "|r"
             end
             local tooltip = statusReason and UnavailableReason(statusReason)
                 or (insideDungeon
@@ -1148,12 +1359,20 @@ local function ZoneQuestEntries(mapID)
                 kind = "quest",
                 questID = questID,
                 title = data.title or ns.GetQuestTitle(questID) or tostring(questID),
-                subtitle = subtitle,
+                subtitle = MetaLine(pieces),
                 level = level,
                 location = location,
                 locations = locations,
                 multiLocation = #UniqueLocationsByMap(locations) > 1,
                 insideDungeon = insideDungeon,
+                pinEnabled = not insideDungeon and location ~= nil,
+                status = status,
+                statusGlyph = StatusGlyph(status),
+                statusR = statusR,
+                statusG = statusG,
+                statusB = statusB,
+                dim = status == L["Complete"],
+                tagText = #parts > MAX_VISIBLE_TAGS and TagText(parts) or nil,
                 statusOrder = StatusSortOrder(status),
                 tooltip = tooltip,
             })
@@ -1191,10 +1410,70 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
     local visibleChain = {}
     for _, step in ipairs(quest.chain or {}) do
         local stepData = ns.Quests and ns.Quests[step.id]
-        if ns.PlayerMatches(stepData, step.faction or quest.faction) then
+        if ns.PlayerMatches(stepData, step.faction or quest.faction)
+            and (includeCompleted or not ns.IsQuestFlaggedCompleted(step.id)) then
             visibleChain[#visibleChain + 1] = { step = step, data = stepData }
         end
     end
+    local total = #visibleChain + 1
+
+    if includeChains then
+        for index, item in ipairs(visibleChain) do
+            local step = item.step
+            local stepData = item.data
+            local stepID = step.id
+            local stepLocations = QuestLocations(stepID, stepData)
+            if #stepLocations == 0 and step.mapID then
+                stepLocations[1] = { mapID = step.mapID, x = step.x, y = step.y }
+            end
+            local stepLocation = PickLocation(stepLocations, CurrentMapID())
+            local stepInsideDungeon = step.startsInDungeon
+                or (stepLocation and IsDungeonMap(stepLocation.mapID))
+                or (not stepLocation and step.needsDungeon)
+            local stepLevel = step.level or QuestLevel(stepID, stepData)
+            local stepStatus, stepR, stepG, stepB, stepReason =
+                QuestStatus(stepID, stepData, true)
+            local pieces = {
+                string.format(L["Step %d of %d"], index, total),
+                ColorText(stepStatus, stepR, stepG, stepB),
+            }
+            if stepLevel then
+                pieces[#pieces + 1] = "[" .. stepLevel .. "]"
+            end
+            if stepLocation then
+                pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(stepLocation.mapID) .. "|r"
+            end
+            if stepInsideDungeon then
+                pieces[#pieces + 1] = "|cff9d9d9d" .. L["In dungeon"] .. "|r"
+            end
+            local stepTooltip = stepInsideDungeon
+                and L["This quest starts inside the dungeon, so a map pin is not available."]
+                or (stepReason and UnavailableReason(stepReason))
+                or string.format(L["Required pre-quest %d of %d for %s."], index, total, quest.name or "")
+            AddEntry(entries, {
+                kind = "quest",
+                questID = stepID,
+                title = step.name or tostring(stepID),
+                subtitle = MetaLine(pieces),
+                level = stepLevel,
+                location = stepLocation,
+                insideDungeon = stepInsideDungeon,
+                pinEnabled = not stepInsideDungeon and stepLocation ~= nil,
+                status = stepStatus,
+                statusGlyph = StatusGlyph(stepStatus),
+                statusR = stepR,
+                statusG = stepG,
+                statusB = stepB,
+                dim = stepStatus == L["Complete"],
+                indent = 18,
+                rail = true,
+                chainStep = index,
+                chainTotal = total,
+                tooltip = stepTooltip,
+            })
+        end
+    end
+
     local locations = QuestLocations(questID, data)
     if #locations == 0 and quest.mapID then
         locations[1] = { mapID = quest.mapID, x = quest.x, y = quest.y }
@@ -1203,23 +1482,24 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
     local insideDungeon = StartsInsideDungeon(questID, location)
     local level = quest.level or QuestLevel(questID, data)
     local status, statusR, statusG, statusB, statusReason = QuestStatus(questID, data, includeUnavailable)
-    local total = #visibleChain + 1
-    local subtitle = ColorText(status, statusR, statusG, statusB)
+    local pieces = {}
     if level then
-        subtitle = "[" .. level .. "] " .. subtitle
+        pieces[#pieces + 1] = "[" .. level .. "]"
     end
+    pieces[#pieces + 1] = ColorText(status, statusR, statusG, statusB)
     if location then
-        subtitle = subtitle .. "  |cff9d9d9d" .. MapName(location.mapID) .. "|r"
+        pieces[#pieces + 1] = "|cff9d9d9d" .. MapName(location.mapID) .. "|r"
     end
     if quest.faction and quest.faction ~= "Both" then
-        subtitle = subtitle .. "  |cff9d9d9d" .. quest.faction .. "|r"
+        pieces[#pieces + 1] = "|cff9d9d9d" .. quest.faction .. "|r"
     end
     if #visibleChain > 0 then
-        subtitle = subtitle .. "  |cff9d9d9d"
-            .. string.format(L["%d pre-quests"], #visibleChain) .. "|r"
+        local preQuests = #visibleChain == 1 and L["1 pre-quest"]
+            or string.format(L["%d pre-quests"], #visibleChain)
+        pieces[#pieces + 1] = "|cff9d9d9d" .. preQuests .. "|r"
     end
     if insideDungeon then
-        subtitle = subtitle .. "  |cff9d9d9d" .. L["In dungeon"] .. "|r"
+        pieces[#pieces + 1] = "|cff9d9d9d" .. L["In dungeon"] .. "|r"
     end
     local tooltip = insideDungeon
         and L["This quest starts inside the dungeon, so a map pin is not available."]
@@ -1231,68 +1511,67 @@ local function AddDungeonQuestRows(entries, dungeon, quest, includeChains, inclu
         kind = "quest",
         questID = questID,
         title = quest.name or tostring(questID),
-        subtitle = subtitle,
+        subtitle = MetaLine(pieces),
         level = level,
         location = location,
         insideDungeon = insideDungeon,
+        pinEnabled = not insideDungeon and location ~= nil,
+        status = status,
+        statusGlyph = StatusGlyph(status),
+        statusR = statusR,
+        statusG = statusG,
+        statusB = statusB,
+        dim = status == L["Complete"],
+        chainStep = total,
+        chainTotal = total,
         tooltip = tooltip,
     })
-    if not includeChains then
-        return
-    end
-    for index, item in ipairs(visibleChain) do
-        local step = item.step
-        local stepData = item.data
-        local stepID = step.id
-        if includeCompleted or not ns.IsQuestFlaggedCompleted(stepID) then
-        local stepLocations = QuestLocations(stepID, stepData)
-        if #stepLocations == 0 and step.mapID then
-            stepLocations[1] = { mapID = step.mapID, x = step.x, y = step.y }
-        end
-        local stepLocation = PickLocation(stepLocations, CurrentMapID())
-        local stepInsideDungeon = step.startsInDungeon
-            or (stepLocation and IsDungeonMap(stepLocation.mapID))
-            or (not stepLocation and step.needsDungeon)
-        local stepLevel = step.level or QuestLevel(stepID, stepData)
-        local stepStatus, stepR, stepG, stepB, stepReason = QuestStatus(stepID, stepData, includeUnavailable)
-        local stepSubtitle = string.format(L["Chain #%d of %d"], index, total)
-        stepSubtitle = stepSubtitle .. "  " .. ColorText(stepStatus, stepR, stepG, stepB)
-        if stepLevel then
-            stepSubtitle = stepSubtitle .. "  [" .. stepLevel .. "]"
-        end
-        if stepLocation then
-            stepSubtitle = stepSubtitle .. "  |cff9d9d9d" .. MapName(stepLocation.mapID) .. "|r"
-        end
-        if stepInsideDungeon then
-            stepSubtitle = stepSubtitle .. "  |cff9d9d9d" .. L["In dungeon"] .. "|r"
-        end
-        local stepTooltip = stepInsideDungeon
-            and L["This quest starts inside the dungeon, so a map pin is not available."]
-            or (stepReason and UnavailableReason(stepReason))
-            or string.format(L["Required pre-quest %d of %d for %s."], index, total, quest.name or "")
-        AddEntry(entries, {
-            kind = "quest",
-            questID = stepID,
-            title = step.name or tostring(stepID),
-            subtitle = stepSubtitle,
-            level = stepLevel,
-            location = stepLocation,
-            insideDungeon = stepInsideDungeon,
-            indent = 18,
-            tooltip = stepTooltip,
-        })
-        end
-    end
 end
-local function DungeonHeader(dungeonName, dungeon, availableCount, countLabel)
-    local total = #(dungeon.quests or {})
+local function CountsAsAvailable(questID, data, quest)
+    if not data and not (ns.Quests and ns.Quests[questID]) then
+        return false
+    end
+    return IsDungeonQuestAvailable(questID, data, quest)
+end
+
+local function DungeonQuestCounts(dungeon, includeUnavailable, includeCompleted, includeChains)
+    local available, total = 0, 0
+    for _, quest in ipairs(dungeon.quests or {}) do
+        local data = ns.Quests and ns.Quests[quest.id]
+        if ns.PlayerMatches(data, quest.faction)
+            and (includeCompleted or not ns.IsQuestFlaggedCompleted(quest.id)) then
+            local acceptable = IsDungeonQuestAvailable(quest.id, data, quest)
+            if includeUnavailable or acceptable then
+                total = total + 1
+                if CountsAsAvailable(quest.id, data, quest) then
+                    available = available + 1
+                end
+                if includeChains then
+                    for _, step in ipairs(quest.chain or {}) do
+                        local stepData = ns.Quests and ns.Quests[step.id]
+                        if ns.PlayerMatches(stepData, step.faction or quest.faction)
+                            and (includeCompleted or not ns.IsQuestFlaggedCompleted(step.id)) then
+                            total = total + 1
+                            if CountsAsAvailable(step.id, stepData, step) then
+                                available = available + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return available, total
+end
+
+local function DungeonHeader(dungeonName, dungeon, availableCount, totalCount, expanded, focused)
     local subtitle
-    if availableCount and availableCount ~= total then
-        subtitle = availableCount .. " " .. (countLabel or L["available"])
+    if availableCount ~= totalCount then
+        subtitle = availableCount .. " " .. L["available"]
             .. "  |cff6b6b6b·|r  "
-            .. total .. " " .. (total == 1 and L["quest"] or L["quests"])
+            .. totalCount .. " " .. (totalCount == 1 and L["quest"] or L["quests"])
     else
-        subtitle = total .. " " .. (total == 1 and L["quest"] or L["quests"])
+        subtitle = totalCount .. " " .. (totalCount == 1 and L["quest"] or L["quests"])
     end
     if dungeon.level then
         subtitle = string.format(L["Level %s"], dungeon.level) .. "  |cff6b6b6b·|r  " .. subtitle
@@ -1302,12 +1581,16 @@ local function DungeonHeader(dungeonName, dungeon, availableCount, countLabel)
         dungeon = dungeonName,
         title = dungeonName,
         subtitle = subtitle,
+        expanded = expanded,
+        focused = focused,
+        count = totalCount,
         r = DUNGEON_R, g = DUNGEON_G, b = DUNGEON_B,
         bgR = DUNGEON_R, bgG = DUNGEON_G, bgB = DUNGEON_B, bgA = 0.08,
     }
 end
 
-local function AllDungeonEntries(includeAll)
+local function AllDungeonEntries(includeAll, expanded)
+    expanded = expanded or expandedDungeons
     local entries = {}
     local dungeons = ns.DungeonChains and ns.DungeonChains.dungeons or {}
     local order = ns.DungeonChains and ns.DungeonChains.order or {}
@@ -1315,14 +1598,14 @@ local function AllDungeonEntries(includeAll)
         local name = order[i]
         local dungeon = dungeons[name]
         if dungeon then
-            local questEntries = {}
-            for _, quest in ipairs(dungeon.quests or {}) do
-                AddDungeonQuestRows(questEntries, dungeon, quest, false, includeAll, includeAll)
-            end
-            if #questEntries > 0 then
-                AddEntry(entries, DungeonHeader(name, dungeon, includeAll and nil or #questEntries))
-                for j = 1, #questEntries do
-                    entries[#entries + 1] = questEntries[j]
+            local available, total = DungeonQuestCounts(dungeon, includeAll, includeAll, true)
+            if total > 0 then
+                local isExpanded = expanded[name] and true or false
+                AddEntry(entries, DungeonHeader(name, dungeon, available, total, isExpanded, false))
+                if isExpanded then
+                    for _, quest in ipairs(dungeon.quests or {}) do
+                        AddDungeonQuestRows(entries, dungeon, quest, true, includeAll, includeAll)
+                    end
                 end
             end
         end
@@ -1338,14 +1621,8 @@ local function DungeonQuestEntries(dungeonName, includeAll)
         return {}
     end
     local entries = {}
-    local remaining = 0
-    for _, quest in ipairs(dungeon.quests or {}) do
-        local data = ns.Quests and ns.Quests[quest.id]
-        if ns.PlayerMatches(data, quest.faction) and not ns.IsQuestFlaggedCompleted(quest.id) then
-            remaining = remaining + 1
-        end
-    end
-    AddEntry(entries, DungeonHeader(dungeonName, dungeon, remaining, L["remaining"]))
+    local available, total = DungeonQuestCounts(dungeon, true, includeAll, true)
+    AddEntry(entries, DungeonHeader(dungeonName, dungeon, available, total, true, true))
     for _, quest in ipairs(dungeon.quests or {}) do
         AddDungeonQuestRows(entries, dungeon, quest, true, true, includeAll)
     end
@@ -1361,79 +1638,240 @@ local function CurrentZoneID()
     return CurrentMapID()
 end
 
-local function BuildEntries()
-    if activeTab == 1 then
-        return BreadcrumbEntries(CurrentZoneID(), showAll[1])
+local function ZoneSelectionKey(selection, currentMapID)
+    if selection == "all" then
+        return "all"
     end
-    if activeTab == 2 then
+    if type(selection) == "number" then
+        return tostring(selection)
+    end
+    return "current:" .. tostring(currentMapID)
+end
+
+local function ZoneKey()
+    return ZoneSelectionKey(zoneSelection, CurrentZoneID())
+end
+
+local function ViewKeyFor(tab, zoneKey, dungeon, allValue)
+    return table.concat({
+        tostring(tab),
+        tostring(zoneKey),
+        tostring(dungeon),
+        tostring(allValue and true or false),
+    }, "|")
+end
+
+local function ViewKey()
+    return ViewKeyFor(activeTab, ZoneKey(), dungeonSelection, showAll[activeTab])
+end
+
+local function ExpandedKey()
+    local names = {}
+    for name in pairs(expandedDungeons) do
+        if expandedDungeons[name] then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    return table.concat(names, ",")
+end
+
+local function ShouldResetScroll(previousKey, currentKey)
+    return previousKey ~= currentKey
+end
+
+local function ApplyScrollState(scroll, previousKey, currentKey)
+    if not scroll then
+        return
+    end
+    if ShouldResetScroll(previousKey, currentKey) then
+        scroll:SetVerticalScroll(0)
+        return
+    end
+    local range = scroll:GetVerticalScrollRange() or 0
+    local value = scroll:GetVerticalScroll() or 0
+    if value > range then
+        scroll:SetVerticalScroll(range)
+    end
+end
+
+InvalidateEntryCache = function()
+    entryCache = {}
+end
+
+local function BuildEntries(searchActive)
+    local key = ViewKey() .. "|" .. (searchActive and "search" or ExpandedKey())
+    local cached = entryCache[key]
+    if cached then
+        return cached
+    end
+    local entries
+    if activeTab == 1 then
+        entries = BreadcrumbEntries(CurrentZoneID(), showAll[1])
+    elseif activeTab == 2 then
         local mapID = CurrentZoneID()
         if showAll[2] and mapID then
-            return ZoneQuestEntries(mapID)
+            entries = ZoneQuestEntries(mapID)
+        else
+            entries = AvailableEntries(mapID)
         end
-        return AvailableEntries(mapID)
+    elseif dungeonSelection and dungeonSelection ~= "all" then
+        entries = DungeonQuestEntries(dungeonSelection, showAll[3])
+    else
+        local expanded = expandedDungeons
+        if searchActive then
+            expanded = {}
+            for _, name in ipairs((ns.DungeonChains and ns.DungeonChains.order) or {}) do
+                expanded[name] = true
+            end
+        end
+        entries = AllDungeonEntries(showAll[3], expanded)
     end
-    if dungeonSelection and dungeonSelection ~= "all" then
-        return DungeonQuestEntries(dungeonSelection, showAll[3])
-    end
-    return AllDungeonEntries(showAll[3])
+    entryCache[key] = entries
+    return entries
 end
 
 local function UpdateCount(entries)
     local quests = 0
+    local groupQuests = 0
     for i = 1, #entries do
-        if entries[i].kind == "quest" then
+        local entry = entries[i]
+        if entry.kind == "quest" then
             quests = quests + 1
+        elseif entry.kind == "header" and entry.count then
+            groupQuests = groupQuests + entry.count
         end
+    end
+    if quests == 0 then
+        quests = groupQuests
     end
     if frame and frame.count then
         frame.count:SetText(quests .. " " .. (quests == 1 and L["quest"] or L["quests"]))
     end
 end
 
-local function ZoneHeaderEntry()
-    local zone = CurrentZoneID()
-    local title = zone and MapName(zone) or L["All zones"]
-    local range = zone and FormatRange(ZoneLevelRange(zone))
-    return {
-        kind = "header",
-        title = title,
-        subtitle = range and string.format(L["Level %s"], range) or L["All levels"],
-        r = 1, g = 0.82, b = 0,
-    }
-end
-
-local function EmptyEntry()
+local function EmptyEntries(query)
     local zone = CurrentZoneID()
     local zoneName = zone and MapName(zone) or nil
-    if activeTab == 1 then
-        return {
-            kind = "header",
-            title = zoneName and string.format(L["No breadcrumbs in %s."], zoneName) or L["No breadcrumbs match these filters."],
-            subtitle = L["Choose another zone or check Map pins settings."],
-            r = 0.7, g = 0.7, b = 0.7,
-        }
-    end
-    if activeTab == 2 then
-        local subtitle = L["Choose another zone or check Map pins settings."]
-        if zone then
-            local progress = ZoneProgress(zone)
-            if progress and progress.total and progress.total > 0 then
-                subtitle = L["Turn on Show low-level quests, or use Show all zone quests, to see every quest assigned to this zone."]
+    local title
+    local subtitle
+    local actionLabel
+    local action
+
+    if query and query ~= "" then
+        title = string.format(L["No matches for %s."], '"' .. query .. '"')
+        subtitle = L["Clear the search to see the current list again."]
+        actionLabel = L["Clear search"]
+        action = "clearSearch"
+    elseif activeTab == 1 then
+        local all = BreadcrumbEntries(zone, true)
+        if #all > 0 and not showAll[1] then
+            title = zone and L["The current filters hide this zone's breadcrumbs."]
+                or L["No breadcrumbs match these filters."]
+            subtitle = L["Show all breadcrumbs to include completed and in-log breadcrumbs."]
+            actionLabel = L["Show all breadcrumbs"]
+            action = "showAll"
+        else
+            title = zoneName and string.format(L["No breadcrumbs lead to %s."], zoneName)
+                or L["No breadcrumbs match these filters."]
+            subtitle = L["Choose another zone."]
+            if zone then
+                actionLabel = L["All zones"]
+                action = "allZones"
             end
         end
-        return {
+    elseif activeTab == 2 then
+        local progress = zone and ZoneProgress(zone)
+        if zone and not showAll[2] and progress and progress.total and progress.total > 0 then
+            title = string.format(L["No available quests in %s."], zoneName)
+            subtitle = L["Turn on Show low-level quests, or use Show all zone quests, to see every quest assigned to this zone."]
+            actionLabel = L["Show all zone quests"]
+            action = "showAll"
+        else
+            title = zoneName and string.format(L["No available quests in %s."], zoneName)
+                or L["No available quests match these filters."]
+            subtitle = L["Choose another zone."]
+            if zone then
+                actionLabel = L["All zones"]
+                action = "allZones"
+            end
+        end
+    else
+        if dungeonSelection and dungeonSelection ~= "all" then
+            local dungeon = ns.DungeonChains
+                and ns.DungeonChains.dungeons
+                and ns.DungeonChains.dungeons[dungeonSelection]
+            local allRows = dungeon and select(2, DungeonQuestCounts(dungeon, true, true, true)) or 0
+            if not showAll[3] and allRows > 0 then
+                title = L["No dungeon quests match these filters."]
+                subtitle = L["Turn on Show all dungeon quests."]
+                actionLabel = L["Show all dungeon quests"]
+                action = "showAll"
+            else
+                title = L["No dungeon quests are available for your character."]
+                subtitle = L["Choose another dungeon."]
+                actionLabel = L["All dungeons"]
+                action = "allDungeons"
+            end
+        elseif not showAll[3] then
+            title = L["No dungeon quests match these filters."]
+            subtitle = L["Turn on Show all dungeon quests."]
+            actionLabel = L["Show all dungeon quests"]
+            action = "showAll"
+        else
+            title = L["No dungeon quests match these filters."]
+            subtitle = L["Choose another dungeon."]
+        end
+    end
+
+    local result = {
+        {
             kind = "header",
-            title = zoneName and string.format(L["No available quests in %s."], zoneName) or L["No available quests match these filters."],
+            title = title,
             subtitle = subtitle,
+            empty = true,
             r = 0.7, g = 0.7, b = 0.7,
+        },
+    }
+    if actionLabel then
+        result[#result + 1] = {
+            kind = "action",
+            title = actionLabel,
+            action = action,
+            bgR = 0.06, bgG = 0.05, bgB = 0.04, bgA = 0.8,
         }
     end
-    return {
-        kind = "header",
-        title = L["No available dungeon quests."],
-        subtitle = L["Check the Dungeon chains database or choose another dungeon."],
-        r = 0.7, g = 0.7, b = 0.7,
+    return result
+end
+
+local function LimitAllZoneEntries(entries, limit)
+    limit = limit or MAX_ALL_ZONE_ROWS
+    local total = entries.totalCount or #entries
+    if total <= limit then
+        return entries
+    end
+    local limited = {
+        {
+            kind = "notice",
+            title = string.format(
+                L["Showing first %d of %d quests. Choose a zone or narrow the search."],
+                limit, total),
+            tooltip = L["The all-zones list is capped. Choose a zone or search to find quests beyond the first results."],
+        },
     }
+    local count = math.min(limit, #entries)
+    for i = 1, count do
+        limited[#limited + 1] = entries[i]
+    end
+    limited.totalCount = total
+    return limited
+end
+
+local function ApplyAllZoneLimit(entries, tab, mapID)
+    if tab == 2 and mapID == nil then
+        return LimitAllZoneEntries(entries)
+    end
+    return entries
 end
 
 local function FilterEntries(entries, query)
@@ -1476,9 +1914,10 @@ local function FilterEntries(entries, query)
             header = entry
             headerMatch = entry.title
                 and entry.title:lower():find(needle, 1, true) ~= nil
-        else
+        elseif entry.kind ~= "notice" and entry.kind ~= "action" then
             local text = ((entry.title or "") .. " "
                 .. (entry.subtitle or "") .. " "
+                .. (entry.tagText or "") .. " "
                 .. (entry.tooltip or "")):lower()
             group[#group + 1] = entry
             if text:find(needle, 1, true) then
@@ -1487,24 +1926,62 @@ local function FilterEntries(entries, query)
         end
     end
     flush()
+    result.totalCount = #result
     return result
 end
 
-local function UpdateZoneProgress()
-    if not frame or not frame.progressBar then
+local function UpdateContext(entries)
+    if not frame or not frame.contextLabel then
         return
     end
+    local focusedDungeon = activeTab == 3 and dungeonSelection ~= nil
+        and dungeonSelection ~= "all"
+    frame.contextLabel:ClearAllPoints()
+    if focusedDungeon then
+        frame.contextLabel:SetPoint("TOPLEFT", frame.backButton, "TOPRIGHT", 8, -4)
+    else
+        frame.contextLabel:SetPoint("TOPLEFT", PADDING, -100)
+    end
+    frame.contextLabel:SetPoint("TOPRIGHT", frame.count, "TOPLEFT", -12, -6)
+    frame.backButton:SetShown(focusedDungeon)
+
+    local zone = CurrentZoneID()
+    local text
+    if activeTab == 2 and zone then
+        local range = FormatRange(ZoneLevelRange(zone))
+        text = MapName(zone) .. (range and (" (" .. range .. ")") or "")
+        local progress = ZoneProgress(zone)
+        if progress and progress.total and progress.total > 0 then
+            local available = 0
+            for i = 1, #entries do
+                if entries[i].kind == "quest" and entries[i].status == L["Available"] then
+                    available = available + 1
+                end
+            end
+            text = text .. "  |cff6b6b6b·|r  "
+                .. string.format(L["%d available of %d in zone"], available, progress.total)
+        end
+    elseif activeTab == 3 then
+        text = dungeonSelection and dungeonSelection ~= "all"
+            and DungeonLabel(dungeonSelection) or L["All dungeons"]
+    else
+        text = zone and MapName(zone) or L["All zones"]
+        local range = zone and FormatRange(ZoneLevelRange(zone))
+        if range then
+            text = text .. " (" .. range .. ")"
+        end
+    end
+    frame.contextLabel:SetText(text)
+
     local bar = frame.progressBar
-    if activeTab ~= 2 then
+    if not bar then
+        return
+    end
+    if activeTab ~= 2 or not zone then
         bar:Hide()
         return
     end
-    local mapID = CurrentZoneID()
-    if not mapID then
-        bar:Hide()
-        return
-    end
-    local progress = ZoneProgress(mapID)
+    local progress = ZoneProgress(zone)
     if not progress or not progress.total or progress.total <= 0 then
         bar:Hide()
         return
@@ -1516,7 +1993,7 @@ local function UpdateZoneProgress()
         L["Loremaster"], progress.completed, progress.total, percent))
     bar.tooltip = string.format(
         L["Loremaster progress for %s. %d of %d quests completed. Counts quests assigned to the zone that match your faction, race, and class. Repeatable, monthly, seasonal, and profession quests are excluded."],
-        MapName(mapID), progress.completed, progress.total)
+        MapName(zone), progress.completed, progress.total)
     bar:Show()
 end
 
@@ -1537,33 +2014,32 @@ local function UpdateShowAllControl()
         return
     end
     control.Text:SetText(SHOW_ALL_LABELS[activeTab] or "")
-    control:SetChecked(showAll[activeTab] and true or false)
     control:SetShown(true)
     local enabled = activeTab ~= 2 or CurrentZoneID() ~= nil
+    control:SetChecked(enabled and (showAll[activeTab] and true or false) or false)
     control:SetEnabled(enabled)
     control.Text:SetAlpha(enabled and 1 or 0.5)
     control.tooltip = SHOW_ALL_TOOLTIPS[activeTab]
+end
+
+local function HasRows(entries)
+    for i = 1, #entries do
+        local entry = entries[i]
+        if entry.kind ~= "header" or entry.count == nil or entry.count ~= 0 then
+            return true
+        end
+    end
+    return false
 end
 
 local function RenderRows()
     if not frame then
         return
     end
-    if frame.progressBar and activeTab ~= 2 then
-        frame.progressBar:Hide()
-    end
-    local entries = FilterEntries(BuildEntries(), searchText)
-    local hasQuest = false
-    for i = 1, #entries do
-        if entries[i].kind == "quest" then
-            hasQuest = true
-            break
-        end
-    end
-    if not hasQuest then
-        entries = { EmptyEntry() }
-    elseif activeTab ~= 3 then
-        table.insert(entries, 1, ZoneHeaderEntry())
+    local entries = FilterEntries(BuildEntries(searchText ~= ""), searchText)
+    entries = ApplyAllZoneLimit(entries, activeTab, CurrentZoneID())
+    if not HasRows(entries) then
+        entries = EmptyEntries(searchText)
     end
     local y = 0
     for i = 1, #entries do
@@ -1574,8 +2050,12 @@ local function RenderRows()
         row:SetPoint("TOPLEFT", 0, -y)
         row:SetPoint("TOPRIGHT", 0, -y)
         if entry.kind == "header" then
-            row:SetHeight(HEADER_HEIGHT)
-            y = y + HEADER_HEIGHT + 4
+            local height = entry.empty and EMPTY_HEADER_HEIGHT or HEADER_HEIGHT
+            row:SetHeight(height)
+            y = y + height + 4
+        elseif entry.kind == "notice" then
+            row:SetHeight(NOTICE_HEIGHT)
+            y = y + NOTICE_HEIGHT + 4
         else
             row:SetHeight(ROW_HEIGHT)
             y = y + ROW_HEIGHT + 2
@@ -1585,9 +2065,11 @@ local function RenderRows()
     end
     HideRowsFrom(#entries)
     frame.scrollChild:SetHeight(math.max(y, 1))
-    frame.scroll:SetVerticalScroll(0)
+    local key = ViewKey()
+    ApplyScrollState(frame.scroll, lastViewKey, key)
+    lastViewKey = key
     UpdateCount(entries)
-    UpdateZoneProgress()
+    UpdateContext(entries)
 
     if frame.zoneControl then
         frame.zoneControl:SetShown(activeTab ~= 3)
@@ -1595,8 +2077,9 @@ local function RenderRows()
     if frame.dungeonControl then
         frame.dungeonControl:SetShown(activeTab == 3)
     end
-    if frame.zoneCaption then
-        frame.zoneCaption:SetText(activeTab == 3 and L["Dungeon"] or L["Zone"])
+    if frame.backButton then
+        frame.backButton:SetShown(activeTab == 3 and dungeonSelection ~= nil
+            and dungeonSelection ~= "all")
     end
     UpdateShowAllControl()
 end
@@ -1616,11 +2099,11 @@ ScheduleSearchRefresh = function()
     local token = searchRefreshToken
     if C_Timer and type(C_Timer.After) == "function" then
         C_Timer.After(0.12, function()
-            if token == searchRefreshToken then
+            if token == searchRefreshToken and frame and frame:IsShown() then
                 RefreshRows()
             end
         end)
-    else
+    elseif frame and frame:IsShown() then
         RefreshRows()
     end
 end
@@ -1634,7 +2117,7 @@ local function ZoneLabel(mapID)
     return name
 end
 
-local function DungeonLabel(name)
+DungeonLabel = function(name)
     local dungeon = ns.DungeonChains
         and ns.DungeonChains.dungeons
         and ns.DungeonChains.dungeons[name]
@@ -1669,11 +2152,12 @@ local function UpdateDungeonText()
     if not dropdown then
         return
     end
-    dropdown:SetDefaultText(dungeonSelection and DungeonLabel(dungeonSelection) or L["All dungeons"])
+    dropdown:SetDefaultText(dungeonSelection and dungeonSelection ~= "all"
+        and DungeonLabel(dungeonSelection) or L["All dungeons"])
     dropdown:GenerateMenu()
 end
 
-local function SelectZone(value)
+SelectZone = function(value)
     zoneSelection = value
     UpdateZoneText()
     RefreshRows()
@@ -1695,7 +2179,6 @@ end
 
 local function ShowTab(index)
     activeTab = index
-    UpdateZoneProgress()
     for i = 1, #tabs do
         local tab = tabs[i]
         local selected = i == index
@@ -1744,6 +2227,34 @@ local function SavePosition(panel)
     end
 end
 
+local function LayoutFrame(panel)
+    local uiWidth = UIParent and UIParent:GetWidth() or FRAME_WIDTH
+    local uiHeight = UIParent and UIParent:GetHeight() or FRAME_HEIGHT
+    local maxWidth = uiWidth - SCREEN_MARGIN * 2
+    local maxHeight = uiHeight - SCREEN_MARGIN * 2
+    local width = math.min(FRAME_WIDTH, maxWidth)
+    local height = math.min(FRAME_HEIGHT, maxHeight)
+    if width < MIN_FRAME_WIDTH then
+        width = math.max(320, maxWidth)
+    end
+    if height < MIN_FRAME_HEIGHT then
+        height = math.max(280, maxHeight)
+    end
+    panel:SetSize(width, height)
+    if panel.scrollChild then
+        panel.scrollChild:SetWidth(math.max(200, width - PADDING - 52))
+    end
+    local selectorWidth = math.max(180, math.min(300, width * 0.38))
+    if panel.zoneControl then
+        panel.zoneControl:SetWidth(selectorWidth)
+        panel.zoneDropdown:SetWidth(selectorWidth)
+    end
+    if panel.dungeonControl then
+        panel.dungeonControl:SetWidth(selectorWidth)
+        panel.dungeonDropdown:SetWidth(selectorWidth)
+    end
+end
+
 local function EnsureFrame()
     if frame then
         return frame
@@ -1756,6 +2267,7 @@ local function EnsureFrame()
     panel:SetClampedToScreen(true)
     panel:SetMovable(true)
     panel:EnableMouse(true)
+    panel:EnableMouseWheel(true)
     panel:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
         edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -1769,21 +2281,17 @@ local function EnsureFrame()
     background:SetColorTexture(0.055, 0.045, 0.035, 1)
 
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", PADDING, -22)
+    title:SetPoint("TOPLEFT", PADDING, -10)
     title:SetText("|cffffd100Quest|r |cff65b9ffFinder|r")
-
-    local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
-    subtitle:SetText(L["Find breadcrumbs, available quests, and dungeon chains."])
 
     local close = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -5, -5)
     close:SetScript("OnClick", function() panel:Hide() end)
 
     local drag = CreateFrame("Frame", nil, panel)
-    drag:SetPoint("TOPLEFT", 14, -14)
+    drag:SetPoint("TOPLEFT", 14, -10)
     drag:SetPoint("TOPRIGHT", close, "TOPLEFT", -4, 0)
-    drag:SetHeight(48)
+    drag:SetHeight(24)
     drag:EnableMouse(true)
     drag:RegisterForDrag("LeftButton")
     drag:SetScript("OnDragStart", function()
@@ -1802,9 +2310,8 @@ local function EnsureFrame()
             tab = CreateFrame("Button", "ForeverQuestPinsQuestFinderTab" .. i, panel, "UIPanelButtonTemplate")
             tab:SetSize(TAB_WIDTH, TAB_HEIGHT)
         end
-        tab:SetPoint("TOPLEFT", PADDING + (i - 1) * (TAB_WIDTH + 4), -68)
         if tab.UnregisterAllEvents then
-            tab:UnregisterAllEvents()
+            tab.UnregisterAllEvents()
         end
         if tab.Text then
             tab.Text:SetText(tabNames[i])
@@ -1816,23 +2323,23 @@ local function EnsureFrame()
         local tabIndex = i
         tab:SetScript("OnClick", function() ShowTab(tabIndex) end)
         if PanelTemplates_TabResize then
-            pcall(PanelTemplates_TabResize, tab, 0, TAB_WIDTH)
+            pcall(PanelTemplates_TabResize, tab, 0)
         end
         if not tab:GetWidth() or tab:GetWidth() < 1 then
             tab:SetSize(TAB_WIDTH, TAB_HEIGHT)
         end
+        if i == 1 then
+            tab:SetPoint("TOPLEFT", PADDING, -34)
+        else
+            tab:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", 4, 0)
+        end
         tabs[i] = tab
     end
 
-    local zoneCaption = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    zoneCaption:SetPoint("TOPLEFT", PADDING, -112)
-    zoneCaption:SetText(L["Zone"])
-    panel.zoneCaption = zoneCaption
-
     panel.zoneControl = CreateFrame("Frame", nil, panel)
-    panel.zoneControl:SetPoint("TOPLEFT", PADDING, -126)
-    panel.zoneControl:SetSize(320, 28)
-    panel.zoneDropdown = CreateDropdown(panel.zoneControl, 260, function(root)
+    panel.zoneControl:SetPoint("TOPLEFT", PADDING, -68)
+    panel.zoneControl:SetSize(220, 28)
+    panel.zoneDropdown = CreateDropdown(panel.zoneControl, 220, function(root)
         root:CreateRadio(L["Current zone"], function() return zoneSelection == "current" end,
             function() SelectZone("current") end, "current")
         root:CreateRadio(L["All zones"], function() return zoneSelection == "all" end,
@@ -1847,9 +2354,9 @@ local function EnsureFrame()
     panel.zoneDropdown:SetPoint("TOPLEFT", panel.zoneControl, "TOPLEFT", 0, 0)
 
     panel.dungeonControl = CreateFrame("Frame", nil, panel)
-    panel.dungeonControl:SetPoint("TOPLEFT", PADDING, -126)
-    panel.dungeonControl:SetSize(320, 28)
-    panel.dungeonDropdown = CreateDropdown(panel.dungeonControl, 260, function(root)
+    panel.dungeonControl:SetPoint("TOPLEFT", PADDING, -68)
+    panel.dungeonControl:SetSize(220, 28)
+    panel.dungeonDropdown = CreateDropdown(panel.dungeonControl, 220, function(root)
         root:CreateRadio(L["All dungeons"], function() return dungeonSelection == nil end,
             function() SelectDungeon(nil) end, "all")
         for _, name in ipairs((ns.DungeonChains and ns.DungeonChains.order) or {}) do
@@ -1859,17 +2366,14 @@ local function EnsureFrame()
     end)
     panel.dungeonDropdown:SetPoint("TOPLEFT", panel.dungeonControl, "TOPLEFT", 0, 0)
 
-    panel.count = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    panel.count:SetPoint("TOPRIGHT", -PADDING, -132)
-    panel.count:SetJustifyH("RIGHT")
-
     local searchCreated, search = pcall(CreateFrame, "EditBox",
         "ForeverQuestPinsQuestFinderSearch", panel, "SearchBoxTemplate")
     if not searchCreated or not search then
         search = CreateFrame("EditBox", "ForeverQuestPinsQuestFinderSearch", panel, "InputBoxTemplate")
     end
-    search:SetSize(360, 26)
-    search:SetPoint("TOPLEFT", PADDING + 280, -126)
+    search:SetHeight(26)
+    search:SetPoint("TOPLEFT", panel.zoneControl, "TOPRIGHT", 8, 0)
+    search:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PADDING, -68)
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
     search:SetScript("OnEscapePressed", function(self)
@@ -1884,9 +2388,14 @@ local function EnsureFrame()
     end)
     panel.search = search
 
+    panel.contextLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    panel.contextLabel:SetPoint("TOPLEFT", PADDING, -100)
+    panel.contextLabel:SetJustifyH("LEFT")
+    panel.contextLabel:SetWordWrap(false)
+
     local progress = CreateFrame("StatusBar", nil, panel, "BackdropTemplate")
-    progress:SetPoint("TOPLEFT", PADDING, -160)
-    progress:SetSize(260, 14)
+    progress:SetPoint("TOPLEFT", PADDING, -116)
+    progress:SetSize(180, 12)
     progress:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
     progress:SetStatusBarColor(0.72, 0.53, 0.20)
     progress:SetBackdrop({
@@ -1900,8 +2409,8 @@ local function EnsureFrame()
     progress:SetMinMaxValues(0, 1)
     progress:SetValue(0)
     progress.label = progress:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    progress.label:SetPoint("CENTER", progress, "CENTER", 0, 0)
-    progress.label:SetJustifyH("CENTER")
+    progress.label:SetPoint("LEFT", progress, "RIGHT", 6, 0)
+    progress.label:SetJustifyH("LEFT")
     progress.label:SetShadowColor(0, 0, 0, 0.85)
     progress.label:SetShadowOffset(1, -1)
     progress.label:SetWordWrap(false)
@@ -1922,18 +2431,22 @@ local function EnsureFrame()
     progress:Hide()
     panel.progressBar = progress
 
+    panel.count = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    panel.count:SetJustifyH("RIGHT")
+
     local showAllButton = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     showAllButton:SetSize(24, 24)
-    showAllButton:SetPoint("TOPLEFT", PADDING + 276, -154)
+    showAllButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PADDING, -94)
     local showAllText = showAllButton.Text
     if not showAllText then
         showAllText = showAllButton:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        showAllText:SetPoint("LEFT", showAllButton, "RIGHT", 4, 1)
         showAllButton.Text = showAllText
-    else
-        showAllText:ClearAllPoints()
-        showAllText:SetPoint("LEFT", showAllButton, "RIGHT", 4, 1)
     end
+    showAllText:ClearAllPoints()
+    showAllText:SetPoint("RIGHT", showAllButton, "LEFT", -4, 1)
+    showAllText:SetJustifyH("RIGHT")
+    panel.count:SetPoint("TOPRIGHT", showAllText, "TOPLEFT", -12, 1)
+    panel.showAll = showAllButton
     showAllButton:SetScript("OnClick", function(self)
         showAll[activeTab] = self:GetChecked() and true or false
         RefreshRows()
@@ -1955,10 +2468,18 @@ local function EnsureFrame()
         end
     end)
     showAllButton:Hide()
-    panel.showAll = showAllButton
+
+    panel.backButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    panel.backButton:SetSize(104, 20)
+    panel.backButton:SetPoint("TOPLEFT", PADDING, -96)
+    panel.backButton:SetText(L["All dungeons"])
+    panel.backButton:SetScript("OnClick", function()
+        SelectDungeon(nil)
+    end)
+    panel.backButton:Hide()
 
     local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", PADDING, -184)
+    scroll:SetPoint("TOPLEFT", PADDING, -134)
     scroll:SetPoint("BOTTOMRIGHT", -44, 54)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(_, delta) ScrollBy(delta) end)
@@ -1983,11 +2504,26 @@ local function EnsureFrame()
     panel.status:SetText(L["Click a quest to set a Blizzard map pin. Right-click for the Wowhead URL."])
     panel.status:SetTextColor(0.65, 0.65, 0.65)
 
+    panel:RegisterEvent("UI_SCALE_CHANGED")
+    panel:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    panel:SetScript("OnEvent", function()
+        LayoutFrame(panel)
+    end)
     panel:SetScript("OnShow", function()
+        LayoutFrame(panel)
+        InvalidateEntryCache()
         zoneList = BuildZoneList()
         UpdateZoneText()
         UpdateDungeonText()
         ShowTab(activeTab)
+    end)
+    panel:SetScript("OnHide", function()
+        InvalidateEntryCache()
+        searchText = ""
+        if panel.search then
+            panel.search:SetText("")
+        end
+        lastViewKey = nil
     end)
     panel:Hide()
 
@@ -2046,8 +2582,21 @@ ns.QuestFinder = {
     AvailableEntries = AvailableEntries,
     AllDungeonEntries = AllDungeonEntries,
     DungeonQuestEntries = DungeonQuestEntries,
+    DungeonQuestCounts = DungeonQuestCounts,
     QuestLocations = QuestLocations,
     FilterEntries = FilterEntries,
+    EmptyEntries = EmptyEntries,
+    LimitAllZoneEntries = LimitAllZoneEntries,
+    ApplyAllZoneLimit = ApplyAllZoneLimit,
+    HasRows = HasRows,
+    ShouldResetScroll = ShouldResetScroll,
+    ApplyScrollState = ApplyScrollState,
+    ViewKey = ViewKey,
+    ViewKeyFor = ViewKeyFor,
+    ZoneSelectionKey = ZoneSelectionKey,
+    InvalidateEntryCache = function()
+        InvalidateEntryCache()
+    end,
     ZoneProgress = ZoneProgress,
     ZoneQuestProgress = ZoneQuestProgress,
     ZoneQuestIDs = ZoneQuestIDs,
@@ -2085,12 +2634,20 @@ if type(CreateFrame) == "function" then
     progressEvents:RegisterEvent("QUEST_TURNED_IN")
     progressEvents:RegisterEvent("QUEST_ACCEPTED")
     progressEvents:RegisterEvent("QUEST_REMOVED")
-    progressEvents:SetScript("OnEvent", function()
+    progressEvents:RegisterEvent("ZONE_CHANGED")
+    progressEvents:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    progressEvents:RegisterEvent("PLAYER_LEVEL_UP")
+    progressEvents:RegisterEvent("SKILL_LINES_CHANGED")
+    progressEvents:SetScript("OnEvent", function(_, event)
         if not frame or not frame:IsShown() then
             return
         end
+        if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then
+            UpdateZoneText()
+        end
         progressToken = progressToken + 1
         local token = progressToken
+        InvalidateEntryCache()
         if C_Timer and type(C_Timer.After) == "function" then
             C_Timer.After(0.5, function()
                 if token == progressToken and frame and frame:IsShown() then
