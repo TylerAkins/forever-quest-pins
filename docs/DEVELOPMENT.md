@@ -84,6 +84,8 @@ luajit tools/generate-dungeon-chains.lua \
 
 The addon marks chain quests as dungeon quests, so a normal outdoor pre-quest that unlocks a dungeon step uses the dungeon pin color and the **Show dungeon / raid quest pins** filter.
 
+The generator loads `Data/QuestMaps.lua` before `Data/QuestChains.lua`, then takes a start location from the dungeon quest's `startMap`, `QUEST_PREREQ_DETAILS[id].map`, or `QUEST_START_MAPS[id]` in that order. It stops with an error when `QUEST_START_MAPS` is empty, so a missing data file cannot silently drop start locations. `TestDungeonChainGeneratorStartMaps` builds a small journal fixture and covers each lookup and that failure.
+
 ### QuestieDB updates
 
 QuestieDB releases do not require an addon build or release. Install the new QuestieDB version and `/reload`; the adapter reads the installed data. The client still enforces the hard dependency, so QuestieDB must be present and enabled.

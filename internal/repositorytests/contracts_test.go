@@ -25,7 +25,7 @@ func read(t *testing.T, base, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(data)
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 func TestAddonTOCAndPackagingContract(t *testing.T) {
@@ -133,11 +133,73 @@ func TestDungeonChainDatabaseContract(t *testing.T) {
 		`["The Deadmines"] = {`,
 		`[65] = { dungeons = { "The Deadmines" }, chains = { { dungeon = "The Deadmines", index = 1, total = 7, target = 166 }`,
 		`[166] = { dungeons = { "The Deadmines" }, chains = { { dungeon = "The Deadmines", index = 7, total = 7, target = 166 }`,
+		`{ id = 971, name = "Knowledge in the Deeps", level = 23, faction = "Alliance", mapID = 1455, x = 50.83, y = 5.61,`,
+		"\t\t\t\t{ id = 7848, name = \"Attunement to the Core\", level = 60,\n\t\t\t\t},",
 	} {
 		if !strings.Contains(source, contract) {
 			t.Errorf("Database/DungeonChains.lua missing %q", contract)
 		}
 	}
+	header := regexp.MustCompile(`(?m)^-- Source: ForeverDungeonJournal ([^\r\n]+)$`).FindStringSubmatch(source)
+	field := regexp.MustCompile(`(?m)^\tsource = "ForeverDungeonJournal ([^"]+)",$`).FindStringSubmatch(source)
+	if header == nil || field == nil {
+		t.Fatal("Database/DungeonChains.lua does not report the ForeverDungeonJournal version")
+	}
+	if header[1] != field[1] {
+		t.Errorf("DungeonChains header version %q does not match source field %q", header[1], field[1])
+	}
+	if !journalVersionAtLeast(header[1], 3, 0, 9) {
+		t.Errorf("DungeonChains source %q predates the start-map fix; regenerate from ForeverDungeonJournal 3.0.9 or newer", header[1])
+	}
+	if got := countMatches(luaSection(source, "order"), `(?m)^\t\t"[^"]+",$`); got != 38 {
+		t.Errorf("DungeonChains order has %d dungeons, want 38", got)
+	}
+	for _, line := range strings.Split(source, "\n") {
+		if strings.Contains(line, "startsInDungeon = true") && strings.Contains(line, "mapID = ") {
+			t.Errorf("chain step that starts inside a dungeon has a map location: %s", strings.TrimSpace(line))
+		}
+	}
+	// These totals are the ForeverDungeonJournal 3.0.9 snapshot floors.
+	quests, questsWithMap := dungeonEntryCoverage(source, `(?m)^\t{4}\{ id = \d+,.*$`)
+	if quests < 392 || questsWithMap < 275 {
+		t.Errorf("dungeon quests with coordinates = %d/%d, want at least 275/392", questsWithMap, quests)
+	}
+	steps, stepsWithMap := dungeonEntryCoverage(source, `(?m)^\t{4}    \{ id = \d+,.*$`)
+	if steps < 680 || stepsWithMap < 595 {
+		t.Errorf("chain steps with coordinates = %d/%d, want at least 595/680", stepsWithMap, steps)
+	}
+}
+
+func journalVersionAtLeast(version string, wantMajor, wantMinor, wantPatch int) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	numbers := make([]int, 3)
+	for i := range numbers {
+		number, err := strconv.Atoi(parts[i])
+		if err != nil {
+			return false
+		}
+		numbers[i] = number
+	}
+	if numbers[0] != wantMajor {
+		return numbers[0] > wantMajor
+	}
+	if numbers[1] != wantMinor {
+		return numbers[1] > wantMinor
+	}
+	return numbers[2] >= wantPatch
+}
+
+func dungeonEntryCoverage(source, pattern string) (total, withMap int) {
+	for _, line := range regexp.MustCompile(pattern).FindAllString(source, -1) {
+		total++
+		if strings.Contains(line, "mapID = ") {
+			withMap++
+		}
+	}
+	return total, withMap
 }
 
 func TestBookQuestListContract(t *testing.T) {
