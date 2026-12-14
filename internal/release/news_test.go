@@ -43,7 +43,7 @@ func TestGeneratedNewsMatchesChangelog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(actual) != expected {
+	if strings.ReplaceAll(string(actual), "\r\n", "\n") != expected {
 		t.Fatal("WhatsNew.lua is stale; run go run ./cmd/fqp generate-news")
 	}
 }

@@ -42,8 +42,17 @@ local function Run(relative)
 end
 
 Run("Data/Dungeons.lua")
+-- QuestMaps.lua defines QUEST_START_MAPS. QuestUpdates.lua fills missing start
+-- maps from it, and the journal loads it before QuestChains.lua, so the
+-- generator must do the same.
+Run("Data/QuestMaps.lua")
 Run("Data/QuestChains.lua")
 Run("Data/QuestUpdates.lua")
+
+if type(FDJ.QUEST_START_MAPS) ~= "table" or next(FDJ.QUEST_START_MAPS) == nil then
+    io.stderr:write("ForeverDungeonJournal did not load QUEST_START_MAPS from Data/QuestMaps.lua\n")
+    os.exit(1)
+end
 
 local function ReadVersion()
     local file = assert(io.open(fdjPath .. "ForeverDungeonJournal.toc", "r"))
@@ -67,23 +76,33 @@ local function Number(value)
     return string.format("%.2f", value)
 end
 
+local function HasCoordinates(map)
+    return type(map) == "table"
+        and type(map.mapID) == "number"
+        and type(map.x) == "number"
+        and type(map.y) == "number"
+end
+
 local function Coord(map)
-    if type(map) ~= "table"
-        or type(map.mapID) ~= "number"
-        or type(map.x) ~= "number"
-        or type(map.y) ~= "number" then
+    if not HasCoordinates(map) then
         return nil
     end
     return string.format("mapID = %d, x = %s, y = %s",
         map.mapID, Number(map.x * 100), Number(map.y * 100))
 end
 
-local function StartMap(questID)
+local function StartMap(questID, ownMap)
+    if HasCoordinates(ownMap) then
+        return ownMap
+    end
     local details = FDJ.QUEST_PREREQ_DETAILS and FDJ.QUEST_PREREQ_DETAILS[questID]
-    if details and details.map then
+    if details and HasCoordinates(details.map) then
         return details.map
     end
-    return FDJ.QUEST_START_MAPS and FDJ.QUEST_START_MAPS[questID]
+    local startMap = FDJ.QUEST_START_MAPS and FDJ.QUEST_START_MAPS[questID]
+    if HasCoordinates(startMap) then
+        return startMap
+    end
 end
 
 local questIndex = {}
@@ -160,7 +179,7 @@ for _, name in ipairs(dungeonNames) do
                 name = quest.name or ("Quest " .. tostring(questID)),
                 level = quest.level,
                 faction = quest.faction,
-                map = StartMap(questID),
+                map = StartMap(questID, quest.startMap),
                 chain = steps,
             }
         end
