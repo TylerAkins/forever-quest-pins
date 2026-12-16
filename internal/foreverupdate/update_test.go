@@ -8,6 +8,12 @@ import (
 	"testing"
 )
 
+func TestVersionsURLUsesLiveForeverClient(t *testing.T) {
+	if VersionsURL != "https://us.version.battle.net/v2/products/wowf/versions" {
+		t.Fatalf("VersionsURL = %q, want the live wowf product feed", VersionsURL)
+	}
+}
+
 func TestRunPrintsConfiguredURLAndParsedBuild(t *testing.T) {
 	var output bytes.Buffer
 	if err := Run([]string{"--print-url"}, &output); err != nil {
