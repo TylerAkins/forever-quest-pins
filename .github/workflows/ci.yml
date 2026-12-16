@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f ForeverQuestPins.toc
-          grep -qE '^## Interface: 16001' ForeverQuestPins.toc
+          grep -qE '^## Interface: [0-9]+(, *[0-9]+)*$' ForeverQuestPins.toc
           grep -qE '^## Version:' ForeverQuestPins.toc
           grep -qxF '## Dependencies: QuestieDB' ForeverQuestPins.toc
           grep -qxF '## SavedVariables: ForeverQuestPinsDB, ForeverQuestPinsDB_Settings' ForeverQuestPins.toc

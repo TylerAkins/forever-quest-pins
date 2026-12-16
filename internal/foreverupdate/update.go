@@ -16,7 +16,8 @@ import (
 	"github.com/TylerAkins/forever-quest-markers/internal/release"
 )
 
-const VersionsURL = "https://us.version.battle.net/v2/products/wow_classic_beta/versions"
+// wowf is the live WoW Forever client; wow_classic_beta is the beta/PTR client.
+const VersionsURL = "https://us.version.battle.net/v2/products/wowf/versions"
 
 var (
 	gameVersionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)\.(\d+)$`)

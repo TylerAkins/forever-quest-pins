@@ -95,13 +95,13 @@ QuestieDB releases do not require an addon build or release. Install the new Que
 Workflow **Update Forever interface** (`.github/workflows/update-forever-interface.yml`):
 
 - Runs Wednesday at 12:00 UTC, after the US Tuesday and EU Wednesday maintenance windows
-- Reads Blizzard's explicit `wow_classic_beta` product feed and converts versions such as `1.60.1.69913` to Interface `16001`
+- Reads Blizzard's live `wowf` product feed (not the `wow_classic_beta` beta/PTR feed) and converts versions such as `1.60.1.69913` to Interface `16001`
 - Ignores build-only changes when the calculated Interface is unchanged
 - Opens or refreshes the reviewed `forever-interface-update` PR with the TOC, next patch version, changelog entry, and current release notes
 - Closes that fixed PR if the current Interface is already supported on `main`
 - Publishes the prepared GitHub and CurseForge release only after a human merges the PR
 
-Run it manually from `main` when an out-of-cycle Forever patch lands. If Blizzard moves Forever off `wow_classic_beta` after launch, change the single `VersionsURL` constant in `internal/foreverupdate/update.go` rather than falling back to another WoW flavor.
+Run it manually from `main` when an out-of-cycle Forever patch lands. `wow_classic_beta` is Blizzard's beta/PTR client feed, so keep the live `wowf` feed. If Blizzard moves the live client to another product, change the single `VersionsURL` constant in `internal/foreverupdate/update.go` rather than falling back to another WoW flavor.
 
 ## Tests
 
@@ -142,7 +142,7 @@ Use `go run ./cmd/fqp compile-addon --dry-run` to list the files without changin
 
 ## Other repository tools
 
-Run the Blizzard compatibility updater with `go run ./cmd/fqp update-interface`. It fetches the current `wow_classic_beta` version feed and prepares release files only when the interface changes. Use `--versions-file /path/to/feed` to test a saved response, or `--dry-run` to preview it.
+Run the Blizzard compatibility updater with `go run ./cmd/fqp update-interface`. It fetches the current live `wowf` version feed and prepares release files only when the interface changes. Use `--versions-file /path/to/feed` to test a saved response, or `--dry-run` to preview it.
 
 Validate release metadata with `go run ./cmd/fqp release validate-notes --version VERSION`, `go run ./cmd/fqp release validate ...`, or `go run ./cmd/fqp release validate-tag ...`. The automated workflows use the validation commands when deciding whether a reviewed patch release is valid.
 

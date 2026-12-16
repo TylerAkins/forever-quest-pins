@@ -31,8 +31,10 @@ func read(t *testing.T, base, path string) string {
 func TestAddonTOCAndPackagingContract(t *testing.T) {
 	base := root(t)
 	toc := read(t, base, "ForeverQuestPins.toc")
+	if !regexp.MustCompile(`(?m)^## Interface: [0-9]+(?:, *[0-9]+)*$`).MatchString(toc) {
+		t.Error("TOC is missing a numeric Interface line")
+	}
 	for _, required := range []string{
-		"## Interface: 16001",
 		"## Dependencies: QuestieDB",
 		"## SavedVariables: ForeverQuestPinsDB, ForeverQuestPinsDB_Settings",
 		"## SavedVariablesPerCharacter: ForeverQuestPinsCharDB, ForeverQuestPinsCharacterSettings",
