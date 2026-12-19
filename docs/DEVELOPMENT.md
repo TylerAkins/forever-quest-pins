@@ -15,7 +15,7 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `SecureCalls.lua` | Secure delegate and secure call wrapper for Blizzard state writes |
 | `Sparkle.lua` | Native quest item sparkle CVar, login and graphics-change reapply, combat deferral |
 | `HiddenQuests.lua` | Per-character Shift-click hidden quest pins, stored in the account DB under `hiddenQuests["Name-Surname"]`; pre-1.1.0 realm-keyed buckets are adopted on first access |
-| `Eligibility.lua` | Completion, log, source quests, NPC-offered quests |
+| `Eligibility.lua` | Completion, log, source quests, breadcrumb follow-up hiding, NPC-offered quests |
 | `Events.lua` | Holiday windows and AQ war effort phase state from checked-in policy |
 | `MapPins.lua` | World-map start pins |
 | `QuestChain.lua` | Prerequisite and follow-up lookups for the Shift-expanded pin tooltip, built from the quest records' source quest lists |
@@ -66,7 +66,7 @@ QuestieDB has no holiday calendar, so `Database/EventPolicy.lua` is checked in. 
 
 `Database/ZoneLevels.lua` is hand-maintained from Leatrix Maps' "Level range table" under **Show zone levels**. Quest Finder prefers these ranges. City entries are `false`, which suppresses a computed range. Maps Leatrix does not list fall back to the minimum levels of quests with starts in that zone.
 
-`Database/BreadcrumbTargets.lua` is hand-maintained. Quest Finder derives a breadcrumb's target zone from the follow-up quests that list it in `sourceQuestSingle` or `sourceQuestGroup`. Add an override there when the follow-up starts outside the zone the breadcrumb is meant for, or when the follow-up is missing. Values are a UiMapID or a list of map IDs.
+`Database/BreadcrumbTargets.lua` is hand-maintained. Quest Finder derives a breadcrumb's target zone from the record's stored `breadcrumbForQuestId` target and from follow-up quests that list it in `sourceQuestSingle` or `sourceQuestGroup`. Add an override there when the follow-up starts outside the zone the breadcrumb is meant for, or when the follow-up is missing. Values are a UiMapID or a list of map IDs. Shared eligibility hides a breadcrumb once its `breadcrumbForQuestId` target is completed or in the quest log.
 
 `Database/ExcludedQuests.lua` is hand-maintained and remains the source of truth for quests that should never show map pins. The QuestieDB conversion does not replace or regenerate it.
 

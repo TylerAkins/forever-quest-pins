@@ -388,6 +388,50 @@ assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
             assert(reason == 'ok' or reason == 'no-prereq')
 
 end
+cases["eligibility_runtime.breadcrumb_follow_up_state_hides_quest"] = function()
+    ns = {}; C_QuestLog = {}
+    local completed, inLog = {}, {}
+    C_QuestLog.GetAllCompletedQuestIDs = function() return completed end
+    C_QuestLog.IsOnQuest = function(questID) return inLog[questID] == true end
+    UnitLevel = function() return 30 end
+    ns.GetOption = function() return true end
+    assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
+
+    local breadcrumb = { isBreadcrumb = true, breadcrumbForQuestId = 200, minLevel = 1 }
+    assert(ns.IsQuestAvailable(199, breadcrumb) == true)
+    assert(ns.IsQuestAcceptable(199, breadcrumb) == true)
+
+    inLog[200] = true
+    local available, reason = ns.IsQuestAvailable(199, breadcrumb)
+    assert(available == false and reason == "follow-up-in-log")
+    available, reason = ns.IsQuestAcceptable(199, breadcrumb)
+    assert(available == false and reason == "follow-up-in-log")
+
+    ns.NoteOfferedQuest(199)
+    available, reason = ns.IsQuestAvailable(199, breadcrumb)
+    assert(available == false and reason == "follow-up-in-log",
+        "an offered breadcrumb must not bypass a started follow-up")
+    inLog[200] = nil
+
+    ns.NoteQuestAccepted(200)
+    available, reason = ns.IsQuestAvailable(199, breadcrumb)
+    assert(available == false and reason == "follow-up-in-log",
+        "a session accept hides the breadcrumb immediately")
+    ns.NoteQuestCompleted(200)
+    available, reason = ns.IsQuestAvailable(199, breadcrumb)
+    assert(available == false and reason == "follow-up-completed",
+        "a session turn-in hides the breadcrumb immediately")
+
+    local noTarget = { isBreadcrumb = true, minLevel = 1 }
+    assert(ns.IsQuestAvailable(198, noTarget) == true,
+        "a missing target keeps conservative availability")
+    local selfTarget = { isBreadcrumb = true, breadcrumbForQuestId = 197, minLevel = 1 }
+    assert(ns.IsQuestAvailable(197, selfTarget) == true,
+        "a self target is ignored")
+    local normal = { breadcrumbForQuestId = 200, minLevel = 1 }
+    assert(ns.IsQuestAvailable(196, normal) == true,
+        "only breadcrumb records use the follow-up check")
+end
 cases["eligibility_runtime.test_secret_unit_guid_does_not_crash_offer_capture"] = function()
 ns = {}; C_QuestLog = {}
 assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
@@ -5650,6 +5694,9 @@ assert(loadfile("Breadcrumbs.lua"))("ForeverQuestPins", ns)
             completed[26]=true
             assert(#ns.Breadcrumbs.CollectCandidates(600)==0,
                 "a completed non-breadcrumb route means the breadcrumb did not gate the quest")
+            inLog[500]=true
+            assert(#ns.Breadcrumbs.CollectCandidates(500)==3,
+                "skipped-breadcrumb detection still runs while the follow-up is in the log")
 
 end
 cases["breadcrumbs_runtime.test_alternate_routes_and_multi_breadcrumb_lists"] = function()
@@ -6200,6 +6247,36 @@ cases["map_pins_runtime.breadcrumb_quests_are_labelled_in_tooltips"] = function(
     assert(not tooltipHas("Breadcrumb quest"))
 end
 
+cases["map_pins_runtime.breadcrumb_pin_hides_when_follow_up_done"] = function()
+    setupPinRendering()
+    local completed, inLog = {}, {}
+    C_QuestLog.GetAllCompletedQuestIDs = function() return completed end
+    C_QuestLog.IsOnQuest = function(questID) return inLog[questID] == true end
+    ns.Quests[201] = {
+        mapID = 1, x = 10, y = 10, minLevel = 1,
+        isBreadcrumb = true, breadcrumbForQuestId = 202,
+    }
+    ns.Quests[202] = { mapID = 1, x = 90, y = 90, minLevel = 1 }
+    ns.ByMap[1][#ns.ByMap[1] + 1] = 201
+
+    ns.MapPins:Refresh("breadcrumb")
+    assert(ns.MapPins:GetStatus().paintedIDs[201] == true,
+        "the breadcrumb pin shows before its follow-up is started")
+
+    completed[202] = true
+    ns.InvalidateCompletionCache()
+    ns.MapPins:Refresh("follow-up complete")
+    assert(not ns.MapPins:GetStatus().paintedIDs[201],
+        "a completed follow-up hides the breadcrumb pin")
+
+    completed[202] = nil
+    ns.InvalidateCompletionCache()
+    inLog[202] = true
+    ns.MapPins:Refresh("follow-up in log")
+    assert(not ns.MapPins:GetStatus().paintedIDs[201],
+        "a started follow-up hides the breadcrumb pin")
+end
+
 cases["core_runtime.restricted_actions_cover_combat_and_client_restrictions"] = function()
     ns = {}
     CreateFrame = function()
@@ -6651,7 +6728,7 @@ end
 
 cases["quest_finder_runtime.breadcrumbs_use_the_target_zone"] = function()
     ns = {}
-    ns.PlayerMatches = PlayerMatchesStub
+    local completed, inLog = {}, {}
     C_Map = {
         GetBestMapForUnit = function() return 1 end,
         GetMapInfo = function(mapID)
@@ -6662,12 +6739,14 @@ cases["quest_finder_runtime.breadcrumbs_use_the_target_zone"] = function()
             })[mapID]
         end,
     }
-    C_QuestLog = { GetQuestDifficultyLevel = function() return 50 end }
+    C_QuestLog = {
+        GetAllCompletedQuestIDs = function() return completed end,
+        GetQuestDifficultyLevel = function() return 50 end,
+        IsOnQuest = function(questID) return inLog[questID] == true end,
+    }
+    UnitLevel = function() return 50 end
     ns.GetOption = function() return true end
     ns.IsMapPositionExplored = function() return true end
-    ns.IsQuestFlaggedCompleted = function() return false end
-    ns.IsOnQuest = function() return false end
-    ns.IsQuestAvailable = function() return true end
     ns.IsInstanceQuest = function() return false end
     ns.IsPvPQuest = function() return false end
     ns.IsBookQuest = function() return false end
@@ -6676,14 +6755,13 @@ cases["quest_finder_runtime.breadcrumbs_use_the_target_zone"] = function()
         [5066] = {
             title = "A Call to Arms: The Plaguelands!",
             isBreadcrumb = true,
+            breadcrumbForQuestId = 5092,
             mapID = 1, x = 56.39, y = 74.09,
             minLevel = 50,
         },
         [5092] = {
             title = "Clear the Way",
             mapID = 2, x = 42.70, y = 84.03,
-            sourceQuestSingle = { 5066 },
-            sourceQuestNumRequired = 1,
             minLevel = 50,
         },
         [5000] = {
@@ -6694,22 +6772,39 @@ cases["quest_finder_runtime.breadcrumbs_use_the_target_zone"] = function()
         },
     }
     ns.BreadcrumbTargets = { [5000] = 2 }
+    assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
     assert(loadfile("QuestFinder.lua"))("ForeverQuestPins", ns)
 
     local entries = ns.QuestFinder.BreadcrumbEntries(2)
     assert(#entries == 2, "both the derived and override breadcrumbs target this zone")
     local byID = {}
     for i = 1, #entries do byID[entries[i].questID] = entries[i] end
-    assert(byID[5066], "the capital breadcrumb is listed under its target zone")
+    assert(byID[5066], "the direct breadcrumb target resolves the breadcrumb's zone")
     assert(byID[5066].location.mapID == 1, "the pin still points at the breadcrumb's start")
     assert(byID[5066].subtitle:find("Stormwind City", 1, true))
     assert(byID[5066].subtitle:find("Leads to Western Plaguelands", 1, true))
     assert(byID[5000], "the override target is honored")
 
-    ns.IsQuestFlaggedCompleted = function(questID) return questID == 5092 end
+    completed[5092] = true
+    ns.InvalidateCompletionCache()
     local after = ns.QuestFinder.BreadcrumbEntries(2)
     assert(#after == 1 and after[1].questID == 5000,
         "a breadcrumb whose follow-up is complete is no longer needed")
+    local all = ns.QuestFinder.BreadcrumbEntries(2, true)
+    assert(#all == 2, "show all keeps the breadcrumb whose follow-up is complete")
+    local shown = {}
+    for i = 1, #all do shown[all[i].questID] = all[i] end
+    assert(shown[5066].subtitle:find("Unavailable", 1, true),
+        "the completed follow-up gives the shown breadcrumb an unavailable status")
+    assert(shown[5066].tooltip and shown[5066].tooltip:find(
+        "Its follow-up quest is complete or in your quest log.", 1, true))
+
+    completed[5092] = nil
+    ns.InvalidateCompletionCache()
+    inLog[5092] = true
+    after = ns.QuestFinder.BreadcrumbEntries(2)
+    assert(#after == 1 and after[1].questID == 5000,
+        "a breadcrumb whose follow-up is in the log is no longer needed")
 
     assert(#ns.QuestFinder.BreadcrumbEntries(3) == 0, "unrelated zones stay empty")
 end
@@ -7771,6 +7866,7 @@ cases["questiedata_runtime.builds_records_and_map_index"] = function()
     assert(record.repeatable == true)
     assert(record.isMonthly == true)
     assert(record.isBreadcrumb == true)
+    assert(record.breadcrumbForQuestId == 7)
     assert(record.isInstanceQuest == true)
     assert(record.startsFromItem == nil)
     assert(ns.ByMap[1429][1] == 1)

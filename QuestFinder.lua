@@ -298,17 +298,6 @@ local function FollowUpsFor(questID)
     return followUpsBySource[questID] or {}
 end
 
-local function FollowUpSatisfied(questID)
-    local followUps = FollowUpsFor(questID)
-    for i = 1, #followUps do
-        local followUp = followUps[i]
-        if ns.IsQuestFlaggedCompleted(followUp) or ns.IsOnQuest(followUp) then
-            return true
-        end
-    end
-    return false
-end
-
 local function TargetMapIDs(questID)
     local maps = {}
     local seen = {}
@@ -319,6 +308,16 @@ local function TargetMapIDs(questID)
         seen[mapID] = true
         maps[#maps + 1] = mapID
     end
+    local function addQuestMaps(id)
+        local data = ns.Quests and ns.Quests[id]
+        if not data then
+            return
+        end
+        add(data.mapID)
+        for _, coord in ipairs(data.coords or {}) do
+            add(coord[3])
+        end
+    end
     local override = ns.BreadcrumbTargets and ns.BreadcrumbTargets[questID]
     if type(override) == "number" then
         add(override)
@@ -327,15 +326,14 @@ local function TargetMapIDs(questID)
             add(override[i])
         end
     end
+    local data = ns.Quests and ns.Quests[questID]
+    local targetID = data and tonumber(data.breadcrumbForQuestId)
+    if targetID and targetID > 0 and targetID ~= questID then
+        addQuestMaps(targetID)
+    end
     local followUps = FollowUpsFor(questID)
     for i = 1, #followUps do
-        local data = ns.Quests and ns.Quests[followUps[i]]
-        if data then
-            add(data.mapID)
-            for _, coord in ipairs(data.coords or {}) do
-                add(coord[3])
-            end
-        end
+        addQuestMaps(followUps[i])
     end
     return maps
 end
@@ -419,6 +417,8 @@ local UNAVAILABLE_REASONS = {
     ["high-level"] = L["Above your configured level range."],
     ["category-hidden"] = L["Hidden by the current map filters."],
     ["alt-completed"] = L["Another version of this quest was completed."],
+    ["follow-up-completed"] = L["Its follow-up quest is complete or in your quest log."],
+    ["follow-up-in-log"] = L["Its follow-up quest is complete or in your quest log."],
     ["user-hidden"] = L["Hidden with Shift-click."],
     ["excluded"] = L["Excluded from quest pins."],
     ["book"] = L["Book quests are hidden."],
@@ -1071,7 +1071,6 @@ local function BreadcrumbEntries(mapID, includeAll)
                     and not ns.IsOnQuest(questID)
                     and not (ns.IsQuestHidden and ns.IsQuestHidden(questID))
                     and not altActive
-                    and not FollowUpSatisfied(questID)
                     and IsFinderAvailable(questID, data)
             end
             if include then

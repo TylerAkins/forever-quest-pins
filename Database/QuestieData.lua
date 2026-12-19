@@ -581,8 +581,10 @@ local function BuildRecord(questID)
     if minLevel > 0 then
         record.minLevel = minLevel
     end
-    if (tonumber(questDB.breadcrumbForQuestId(questID)) or 0) > 0 then
+    local breadcrumbForQuestId = tonumber(questDB.breadcrumbForQuestId(questID)) or 0
+    if breadcrumbForQuestId > 0 then
         record.isBreadcrumb = true
+        record.breadcrumbForQuestId = breadcrumbForQuestId
     end
     if HasBit(specialFlags, 1) then
         record.repeatable = true
