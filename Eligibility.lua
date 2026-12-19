@@ -1003,6 +1003,23 @@ function ns.IsBookQuestHidden(questID)
         and ns.IsBookQuest(questID) == true
 end
 
+function ns.BreadcrumbFollowUpSatisfied(questID, data)
+    if not data or not data.isBreadcrumb then
+        return false
+    end
+    local target = tonumber(data.breadcrumbForQuestId)
+    if not target or target <= 0 or target == questID then
+        return false
+    end
+    if ns.IsQuestFlaggedCompleted(target) then
+        return true, "follow-up-completed"
+    end
+    if ns.IsOnQuest(target) then
+        return true, "follow-up-in-log"
+    end
+    return false
+end
+
 --- Conservative availability check. Unknown restrictions keep the pin visible.
 -- @return available boolean
 -- @return reason string
@@ -1019,6 +1036,10 @@ function ns.IsQuestAcceptable(questID, data)
     end
     if ns.IsOnQuest(questID) then
         return false, "in-log"
+    end
+    local followUpSatisfied, followUpReason = ns.BreadcrumbFollowUpSatisfied(questID, data)
+    if followUpSatisfied then
+        return false, followUpReason
     end
     local altQuests = data.altQuests
     if altQuests then
@@ -1096,6 +1117,10 @@ function ns.IsQuestAvailable(questID, data, options)
     end
     if ns.IsOnQuest(questID) then
         return false, "in-log"
+    end
+    local followUpSatisfied, followUpReason = ns.BreadcrumbFollowUpSatisfied(questID, data)
+    if followUpSatisfied then
+        return false, followUpReason
     end
     if ns.IsQuestHidden and ns.IsQuestHidden(questID) then
         return false, "user-hidden"

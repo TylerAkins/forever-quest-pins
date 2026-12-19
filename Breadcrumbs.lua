@@ -95,6 +95,8 @@ local function PlayerMatches(data)
     return true
 end
 
+-- This check runs when the follow-up is already in the log, so shared
+-- breadcrumb eligibility, which hides that case, must not be used here.
 local function IsAvailableBreadcrumb(questID)
     local data = ns.Quests and ns.Quests[questID]
     if not data or not data.isBreadcrumb then
