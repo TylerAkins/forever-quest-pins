@@ -2,6 +2,10 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.5.4 - 2026-12-19
+
+- Hide breadcrumb quests from map pins, nameplate icons, NPC tooltips, and Quest Finder once the quest they lead to is completed or in your quest log.
+
 ## 1.5.3 - 2026-12-14
 
 - Add the Scholomance key chains for both factions, A Wee Bit O' Necromancy, the Cenarion Aid step, and Uldaman's dungeon-only quest flags from DungeonJournal 3.0.9.
