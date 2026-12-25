@@ -121,8 +121,30 @@ local TAINT_BREADCRUMBS = {
     ZONE_CHANGED_NEW_AREA = true,
 }
 
+local LAYOUT_REFRESH_PRIORITY = {
+    ["map-display"] = 1,
+    ["map-changed"] = 1,
+    ["map-show"] = 2,
+    ["map-show-layout"] = 2,
+    ["canvas-zero"] = 2,
+    ["quest-hidden"] = 3,
+}
+
+local function RefreshPriority(reason)
+    return LAYOUT_REFRESH_PRIORITY[reason] or 4
+end
+
 function ns.RequestRefresh(reason)
-    ns.pendingReason = reason or ns.pendingReason
+    reason = reason or ns.pendingReason
+    local priority = RefreshPriority(reason)
+    local pendingPriority = pending and RefreshPriority(ns.pendingReason) or 0
+    if pending and priority < pendingPriority then
+        return
+    end
+    if priority > 1 and ns.MapPins and ns.MapPins.CancelPendingRefresh then
+        ns.MapPins:CancelPendingRefresh()
+    end
+    ns.pendingReason = reason
     if pending then
         return
     end

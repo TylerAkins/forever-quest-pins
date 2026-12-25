@@ -3099,6 +3099,8 @@ local function setupPinRendering()
             ClearAllPoints = function() end,
             SetPoint = function(self, ...) self.point = { ... } end,
             SetSize = function(self, width, height) self.width, self.height = width, height end,
+            SetHeight = function(self, height) self.height = height end,
+            SetGradient = function(self, orientation, low, high) self.gradient = { orientation, low, high } end,
             SetAtlas = function(self, name) self.atlas = name end,
             SetTexture = function(self, name) self.file = name end,
             SetColorTexture = function(self, r, g, b, a) self.colorTexture = { r, g, b, a } end,
@@ -3127,6 +3129,7 @@ local function setupPinRendering()
     local function frame()
         return {
             SetScript = function(self, event, fn) self.scripts = self.scripts or {}; self.scripts[event] = fn end,
+            RegisterEvent = function() end,
             RegisterForClicks = function() end,
             EnableMouse = function(self, enabled) self.mouseEnabled = enabled; self.clickEnabled = enabled end,
             SetMouseClickEnabled = function(self, enabled) self.clickEnabled = enabled end, SetParent = function(self, parent) self.parent = parent end,
@@ -3138,6 +3141,8 @@ local function setupPinRendering()
             end,
             CreateFontString = function() return fontString() end,
             SetSize = function(self, width, height) self.width, self.height = width, height end,
+            GetWidth = function(self) return self.width end,
+            GetHeight = function(self) return self.height end,
             SetScale = function(self, scale) self.scale = scale end,
             GetScale = function(self) return self.scale or 1 end,
             GetEffectiveScale = function(self) return self.scale or 1 end,
@@ -3146,7 +3151,16 @@ local function setupPinRendering()
             GetTop = function(self) return self.top or 0 end,
             SetIgnoreParentScale = function() end, SetFrameLevel = function(self, level) self.frameLevel = level end,
             SetFrameStrata = function(self, strata) self.strata = strata end, SetAlpha = function() end,
-            Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end,
+            Show = function(self)
+                self.shown = true
+                self.showCount = (self.showCount or 0) + 1
+                self.showHistory = self.showHistory or {}
+                self.showHistory[#self.showHistory + 1] = {
+                    width = self.width, height = self.height, parent = self.parent, icon = self.icon,
+                    point = self.point, scale = self.scale, placedX = self.placedX, placedY = self.placedY,
+                }
+            end,
+            Hide = function(self) self.shown = false; self.hideCount = (self.hideCount or 0) + 1 end,
             IsShown = function(self) return self.shown == true end,
             IsVisible = function(self) return self.shown == true end,
             SetAllPoints = function(self, target) self.allPoints = target end,
@@ -3162,6 +3176,7 @@ local function setupPinRendering()
     UIParent = frame()
     UIParent.GetEffectiveScale = function() return 1 end
     cloudFrames = {}
+    renderedPins = {}
     pinLayer = nil
     pinClip = nil
     pinWatcher = nil
@@ -3200,6 +3215,7 @@ local function setupPinRendering()
         elseif parent then
             pin = created
             created.centerX, created.centerY = 500, 400
+            renderedPins[#renderedPins + 1] = created
         end
         return created
     end
@@ -3245,6 +3261,18 @@ local function setupPinRendering()
     }
     assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
     assert(loadfile("MapPins.lua"))("ForeverQuestPins", ns)
+end
+
+local function visiblePin()
+    local found
+    for _, frame in ipairs(renderedPins or {}) do
+        if frame.questID and frame.shown then
+            assert(not found, "expected one visible pin")
+            found = frame
+        end
+    end
+    assert(found, "expected a visible pin")
+    return found
 end
 
 cases["map_pins_runtime.tracking_respects_map_level"] = function()
@@ -3685,6 +3713,119 @@ cases["map_pins_runtime.openmap_dungeon_view_hides_pins"] = function()
         "pins must return when OpenMap's custom dungeon view closes")
 end
 
+cases["map_pins_runtime.map_close_and_instance_entry_cancel_staged_refresh"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    local mapShown = true
+    local inInstance = false
+    WorldMapFrame.IsShown = function() return mapShown end
+    IsInInstance = function() return inInstance end
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    ns.MapPins:Refresh("initial")
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("stage-for-close")
+    assert(ns.MapPins:GetStatus().mode == "painting")
+    mapShown = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    runTimers()
+    for _, frame in ipairs(renderedPins) do
+        assert(not frame.shown, "closing the map must prevent a staged timer from showing pins")
+    end
+    assert(ns.MapPins:GetStatus().count == 0)
+
+    mapShown = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    ns.MapPins:Refresh("reopen")
+    runTimers()
+    assert(ns.MapPins:GetStatus().count == 81)
+    ns.MapPins:Refresh("stage-for-instance")
+    assert(ns.MapPins:GetStatus().mode == "painting")
+    inInstance = true
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    runTimers()
+    for _, frame in ipairs(renderedPins) do
+        assert(not frame.shown, "entering an instance must prevent a staged timer from showing pins")
+    end
+    assert(ns.MapPins:GetStatus().mode == "instance" and ns.MapPins:GetStatus().count == 0)
+
+    inInstance = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    ns.MapPins:Refresh("instance-ended")
+    runTimers()
+    assert(ns.MapPins:GetStatus().count == 81)
+    assert(#renderedPins > 80, "pins must return after leaving the instance")
+end
+
+cases["map_pins_runtime.refresh_under_overlay_rebuilds_after_it_closes"] = function()
+    setupPinRendering()
+    ns.MapPins:Refresh("initial")
+    local overlayShown = true
+    _G.OpenMapDungeonView = { IsShown = function() return overlayShown end }
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon" and ns.MapPins:GetStatus().count == 1)
+
+    ns.Quests[101] = nil
+    ns.Quests[102] = { mapID = 1, x = 80, y = 50 }
+    ns.ByMap[1] = { 102 }
+    ns.MapPins:Refresh("QUEST_TURNED_IN")
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon" and ns.MapPins:GetStatus().count == 0,
+        "a refresh under an overlay must drop pins that may be stale")
+
+    local refreshes = {}
+    ns.RequestRefresh = function(reason) refreshes[#refreshes + 1] = reason end
+    overlayShown = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(refreshes[#refreshes] == "overlay-dungeon-hidden",
+        "closing the overlay must rebuild after a refresh it deferred")
+    ns.MapPins:Refresh("overlay-dungeon-hidden")
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 1)
+    assert(visiblePin().questID == 102, "the rebuilt pin set must reflect state changed under the overlay")
+end
+
+cases["map_pins_runtime.overlay_cancels_staged_refresh_until_it_closes"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    ns.MapPins:Refresh("initial")
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+
+    local overlayShown = true
+    _G.OpenMapDungeonView = { IsShown = function() return overlayShown end }
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon")
+    assert(ns.MapPins:GetStatus().count == 0, "cancelling a staged refresh under an overlay must clear its old pins")
+    local queued = timerQueue
+    timerQueue = {}
+    for i = 1, #queued do queued[i]() end
+    assert(ns.MapPins:GetStatus().mode == "overlay-dungeon" and ns.MapPins:GetStatus().count == 0,
+        "a cancelled staged refresh must not commit under the overlay")
+
+    local refreshes = {}
+    ns.RequestRefresh = function(reason) refreshes[#refreshes + 1] = reason end
+    overlayShown = false
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(refreshes[#refreshes] == "overlay-dungeon-hidden",
+        "closing the overlay must request a clean refresh after a cancelled staged refresh")
+end
+
 cases["map_pins_runtime.dungeon_journal_world_map_overlay_hides_pins"] = function()
     setupPinRendering()
     local attached = true
@@ -4050,6 +4191,15 @@ cases["map_pins_runtime.book_pin_mixed_with_normal_keeps_quest_icon"] = function
     ns.MapPins:Refresh("book-mixed")
     assert(ns.MapPins:GetStatus().count == 1)
     assert(ns.MapPins:GetStatus().icon == "atlas:QuestNormal")
+    local frame = visiblePin()
+    frame.hideCount = 0
+    ns.Quests[102] = nil
+    ns.ByMap[1] = { 78124 }
+    ns.MapPins:Refresh("book-only")
+    assert(visiblePin() == frame and frame.hideCount == 0,
+        "removing the normal quest from a stack must keep the same visible frame")
+    assert(ns.MapPins:GetStatus().icon == "Interface\\AddOns\\ForeverQuestPins\\Media\\QuestBook")
+    assert(frame.width == 18, "the reused book-only pin must take the book icon size")
 end
 
 cases["map_pins_runtime.book_pin_icon_is_off_by_default"] = function()
@@ -4064,6 +4214,17 @@ cases["map_pins_runtime.book_pin_icon_is_off_by_default"] = function()
     assert(ns.MapPins:GetStatus().count == 1)
     assert(ns.MapPins:GetStatus().icon == "atlas:QuestNormal")
     assert(pin.Fill.shown == false, "the book shadow must stay off without the icon option")
+    local frame = visiblePin()
+    frame.hideCount = 0
+    options.showBookIcon = true
+    ns.MapPins:Refresh("book-style-on")
+    assert(visiblePin() == frame and frame.hideCount == 0,
+        "changing only the book icon style must reuse the visible frame")
+    assert(ns.MapPins:GetStatus().icon == "Interface\\AddOns\\ForeverQuestPins\\Media\\QuestBook")
+    options.showBookIcon = false
+    ns.MapPins:Refresh("book-style-off")
+    assert(visiblePin() == frame and frame.hideCount == 0)
+    assert(ns.MapPins:GetStatus().icon == "atlas:QuestNormal")
 end
 
 cases["map_pins_runtime.repeatable_does_not_override_special_categories"] = function()
@@ -4386,12 +4547,12 @@ cases["map_pins_runtime.enemy_capital_spawns_hidden_for_player_faction"] = funct
 
     ns.GetPlayerFaction = function() return "Alliance" end
     ns.MapPins:Refresh("enemy-city")
-    assert(ns.MapPins:GetStatus().count == 1 and pin.spawnCount == 1)
-    assert(pin.nx == 0.8)
+    assert(ns.MapPins:GetStatus().count == 1 and visiblePin().spawnCount == 1)
+    assert(visiblePin().nx == 0.8)
 
     ns.GetPlayerFaction = nil
     ns.MapPins:Refresh("enemy-city")
-    assert(ns.MapPins:GetStatus().count == 1 and pin.spawnCount == 2)
+    assert(ns.MapPins:GetStatus().count == 1 and visiblePin().spawnCount == 2)
 
     -- A single spawn on the other faction's city map is kept; dungeon and
     -- neutral starts use that shape.
@@ -4436,15 +4597,16 @@ cases["map_pins_runtime.distant_spawn_points_cluster_or_collapse_to_one_pin"] = 
 
     options.showSpawnClusters = false
     ns.MapPins:Refresh("spawn-single")
+    local single = visiblePin()
     assert(ns.MapPins:GetStatus().count == 1, "single pin count " .. tostring(ns.MapPins:GetStatus().count))
-    assert(pin.spawnCount == 3, "single pin spawn count " .. tostring(pin.spawnCount))
-    assert(pin.Badge == nil)
-    assert(pin.nx == 0.5 and pin.ny == 0.5, "anchor " .. tostring(pin.nx) .. "," .. tostring(pin.ny))
+    assert(single.spawnCount == 3, "single pin spawn count " .. tostring(single.spawnCount))
+    assert(single.Badge == nil)
+    assert(single.nx == 0.5 and single.ny == 0.5, "anchor " .. tostring(single.nx) .. "," .. tostring(single.ny))
 
-    pin.scripts.OnEnter(pin)
+    single.scripts.OnEnter(single)
     assert(ns.MapPins:GetStatus().cloudCount == 0)
     assert(tooltipHas("3 possible spawn locations"), "single pin tooltip count line")
-    pin.scripts.OnClick(pin, "LeftButton")
+    single.scripts.OnClick(single, "LeftButton")
     assert(trackedQuestID == 101)
     assert(trackedData.mapID == 1 and trackedData.x == 50 and trackedData.y == 50)
 end
@@ -6229,6 +6391,400 @@ cases["map_pins_runtime.display_updates_keep_the_existing_pin_set"] = function()
         "switching OpenMap mode still repaints")
 end
 
+cases["map_pins_runtime.stitched_display_refresh_restarts_empty_staged_paint"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    OpenMapAPI = {
+        IsStitched = function() return true end,
+        WorldFromMap = function(_, x, y) return x, y end,
+        MapFromWorld = function(_, u, v) return u, v end,
+    }
+    ns.Quests, ns.ByMap = {}, { [1] = {} }
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("initial")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+    ns.MapPins:Refresh("map-display")
+    assert(ns.MapPins:GetStatus().mode == "painting", "an empty stitched paint must restart")
+    runTimers()
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 80)
+    local shown = 0
+    for _, frame in ipairs(renderedPins) do
+        if frame.questID and frame.shown then shown = shown + 1 end
+    end
+    assert(shown == 80, "the restarted stitched paint must show the full pin set")
+end
+
+cases["map_pins_runtime.display_refresh_keeps_an_active_staged_job"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    local checks = 0
+    local available = ns.IsQuestAvailable
+    ns.IsQuestAvailable = function(questID, data)
+        checks = checks + 1
+        return available(questID, data)
+    end
+    ns.MapPins:Refresh("initial")
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    checks = 0
+    ns.MapPins:Refresh("stage")
+    assert(ns.MapPins:GetStatus().mode == "painting" and checks == 60)
+    ns.MapPins:Refresh("map-display")
+    assert(ns.MapPins:GetStatus().mode == "painting" and checks == 60,
+        "a display refresh must not restart a staged scan")
+    runTimers()
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 81)
+end
+
+cases["map_pins_runtime.new_pins_show_only_after_texture_and_layout"] = function()
+    setupPinRendering()
+    ns.MapPins:Refresh("initial")
+    local first = visiblePin()
+    assert(first.hideCount >= 1, "a new pin must be hidden while its fields and texture are configured")
+    assert(#first.showHistory == 1, "a new pin must show once, after setup")
+    local shown = first.showHistory[1]
+    assert(shown.parent == pinLayer and shown.icon ~= nil,
+        "the pin must have its addon parent and painted icon before it becomes visible")
+    assert(shown.width == 24 and shown.height == 24,
+        "the pin must have its final size before it becomes visible")
+    assert(shown.point and shown.scale and shown.placedX and shown.placedY,
+        "the pin must be scaled and anchored before it becomes visible")
+end
+
+cases["map_pins_runtime.reused_pin_repaints_gradient_after_resize_and_style_change"] = function()
+    setupPinRendering()
+    CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+    C_Texture = {
+        GetAtlasInfo = function()
+            return {
+                file = "QuestNormal", leftTexCoord = 0, rightTexCoord = 1,
+                topTexCoord = 1, bottomTexCoord = 0,
+            }
+        end,
+    }
+    ns.Quests = { [102] = { mapID = 1, x = 50, y = 50 } }
+    ns.ByMap = { [1] = { 102 } }
+    ns.IsForeverNewQuest = function(questID) return questID == 102 end
+    options.highlightNewQuests = true
+    options.iconScale = 100
+    ns.MapPins:Refresh("gradient")
+    local frame = visiblePin()
+    assert(frame.ForeverSolid and frame.ForeverSolid.height == 24 * 0.45)
+    frame.hideCount = 0
+
+    options.iconScale = 50
+    ns.MapPins:Refresh("size")
+    assert(visiblePin() == frame and frame.width == 12)
+    assert(frame.ForeverSolid.height == 12 * 0.45,
+        "the quest highlight must be resized with a reused pin")
+    assert(frame.hideCount == 0, "resizing must not hide a reused pin")
+
+    options.highlightNewQuests = false
+    ns.MapPins:Refresh("highlight-off")
+    assert(not frame.ForeverSolid:IsShown(), "turning highlighting off must hide the gradient")
+    assert(frame.hideCount == 0)
+
+    options.highlightNewQuests = true
+    ns.MapPins:Refresh("highlight-on")
+    assert(frame.ForeverSolid:IsShown() and frame.ForeverSolid.height == 12 * 0.45,
+        "turning highlighting back on must rebuild the gradient at the current size")
+    assert(frame.hideCount == 0)
+end
+
+cases["map_pins_runtime.reused_pin_repaints_when_instance_classification_changes"] = function()
+    setupPinRendering()
+    local tagged = false
+    C_QuestLog.GetQuestTagInfo = function()
+        if tagged then return { tagID = 81 } end
+    end
+    ns.Quests = { [102] = { mapID = 1, x = 50, y = 50 } }
+    ns.ByMap = { [1] = { 102 } }
+    ns.MapPins:Refresh("first")
+    local frame = visiblePin()
+    assert(ns.MapPins:GetStatus().icon == "atlas:QuestNormal")
+    frame.hideCount = 0
+
+    tagged = true
+    ns.InvalidateInstanceQuestCache(102)
+    ns.MapPins:Refresh("QUEST_DATA_LOAD")
+    assert(visiblePin() == frame and frame.hideCount == 0,
+        "a classification update must reuse the visible frame")
+    assert(ns.MapPins:GetStatus().icon == "atlas:QuestNormal:orange",
+        "a reused pin must repaint when loaded quest tags change its icon classification")
+end
+
+cases["map_pins_runtime.hidden_reused_pin_returns_after_refresh"] = function()
+    setupPinRendering()
+    ns.MapPins:Refresh("initial")
+    local frame = visiblePin()
+    local hides = frame.hideCount
+    frame:Hide()
+    assert(not frame.shown and frame.hideCount == hides + 1)
+    ns.MapPins:Refresh("quest-hidden")
+    assert(visiblePin() == frame and frame.shown and frame.hideCount == hides + 1,
+        "a matched pin hidden outside the pin set must be shown again after commit")
+end
+
+cases["map_pins_runtime.live_pin_resets_when_the_primary_quest_changes"] = function()
+    setupPinRendering()
+    ns.PrefetchQuestInfo = function() end
+    ns.Quests = { [101] = { mapID = 1, x = 50, y = 50, qg = 100 } }
+    ns.ByMap = { [1] = { 101 } }
+    ns.TryQuestGiverPosition = function(questGiver)
+        if questGiver == 100 then return 0.6, 0.6 end
+        if questGiver == 200 then return 0.63, 0.52 end
+    end
+    ns.MapPins:Refresh("initial")
+    local frame = visiblePin()
+    frame.hideCount = 0
+    ns.MapPins:SnapToQuestGivers()
+    assert(frame.live and frame.nx == 0.6 and frame.ny == 0.6)
+
+    ns.MapPins:Refresh("same-quest")
+    assert(visiblePin() == frame and frame.live and frame.nx == 0.6,
+        "an unchanged live pin must keep its snapped position")
+    assert(frame.hideCount == 0)
+
+    ns.Quests[101].qg = 200
+    ns.MapPins:Refresh("new-giver")
+    assert(visiblePin() == frame and frame.questID == 101 and frame.hideCount == 0)
+    assert(not frame.live and frame.nx == 0.5 and frame.ny == 0.5,
+        "an in-place giver change must reset the recorded live position")
+    ns.MapPins:SnapToQuestGivers()
+    assert(frame.live and frame.nx == 0.63 and frame.ny == 0.52)
+
+    ns.Quests = { [102] = { mapID = 1, x = 50, y = 50, qg = 200 } }
+    ns.ByMap = { [1] = { 102 } }
+    ns.MapPins:Refresh("new-primary")
+    assert(visiblePin() == frame and frame.questID == 102 and frame.hideCount == 0)
+    assert(not frame.live and frame.nx == 0.5 and frame.ny == 0.5,
+        "a different quest at the same static anchor must not inherit the old live position")
+end
+
+cases["map_pins_runtime.combat_transition_cancels_staged_refresh_before_timer_runs"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    ns.MapPins:Refresh("initial")
+    local existing = visiblePin()
+    existing.hideCount = 0
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+
+    local combat = true
+    InCombatLockdown = function() return combat end
+    mapWatch.scripts.OnEvent(mapWatch, "PLAYER_REGEN_DISABLED")
+    combat = false
+    local queued = timerQueue
+    timerQueue = {}
+    for i = 1, #queued do queued[i]() end
+    assert(ns.MapPins:GetStatus().mode == "combat-deferred")
+    assert(ns.MapPins:GetStatus().count == 1 and existing.shown and existing.hideCount == 0,
+        "a pre-combat staged set must not commit after combat ends")
+end
+
+cases["map_pins_runtime.disable_and_map_level_refresh_clear_staged_pins"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    ns.MapPins:Refresh("initial")
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+
+    options.enabled = false
+    ns.MapPins:Refresh("settings")
+    assert(ns.MapPins:GetStatus().mode == "disabled" and ns.MapPins:GetStatus().count == 0)
+    runTimers()
+    for _, frame in ipairs(renderedPins) do
+        assert(not frame.shown, "disabling pins must cancel a staged refresh")
+    end
+
+    options.enabled = true
+    ns.MapPins:Refresh("settings")
+    runTimers()
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 81)
+
+    for i = 1, 80 do
+        local questID = 2000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 4 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("stage-map-level")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+    C_Map.GetMapInfo = function() return { mapType = 1 } end
+    options.showWorldMapPins = false
+    ns.MapPins:Refresh("settings")
+    assert(ns.MapPins:GetStatus().mode == "map-level-hidden" and ns.MapPins:GetStatus().count == 0)
+    runTimers()
+    for _, frame in ipairs(renderedPins) do
+        assert(not frame.shown, "hiding world and continent pins must cancel a staged refresh")
+    end
+
+    C_Map.GetMapInfo = function() return { mapType = 3 } end
+    options.showWorldMapPins = true
+    ns.MapPins:Refresh("settings")
+    runTimers()
+    assert(ns.MapPins:GetStatus().count == 161)
+    C_Map.GetMapInfo = function() return { mapType = 1 } end
+    options.showWorldMapPins = false
+    ns.MapPins:Refresh("map-display")
+    assert(ns.MapPins:GetStatus().mode == "map-level-hidden" and ns.MapPins:GetStatus().count == 0,
+        "a display update must not skip a changed map-level filter")
+    C_Map.GetMapInfo = function() return { mapType = 3 } end
+    options.showWorldMapPins = true
+    ns.MapPins:Refresh("map-display")
+    runTimers()
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 161)
+end
+
+cases["map_pins_runtime.same_map_refresh_reuses_unchanged_pin_frames"] = function()
+    setupPinRendering()
+    ns.Quests[102] = { mapID = 1, x = 80, y = 50 }
+    ns.ByMap[1][#ns.ByMap[1] + 1] = 102
+    ns.MapPins:Refresh("initial")
+    local first, second
+    for _, frame in ipairs(renderedPins) do
+        if frame.questID == 101 then first = frame end
+        if frame.questID == 102 then second = frame end
+    end
+    assert(first and second and first.shown and second.shown)
+    first.hideCount = 0
+
+    ns.Quests[102] = nil
+    ns.ByMap[1] = { 101 }
+    ns.MapPins:Refresh("QUEST_TURNED_IN")
+    local status = ns.MapPins:GetStatus()
+    assert(status.mode == "canvas" and status.count == 1)
+    assert(first.questID == 101 and first.shown, "unchanged pins must stay visible")
+    assert(first.hideCount == 0, "a data refresh must not hide an unchanged pin")
+    assert(first.parent == pinLayer, "unchanged pins must stay on the addon layer")
+
+    ns.Quests[103] = { mapID = 1, x = 50, y = 50 }
+    ns.ByMap[1][#ns.ByMap[1] + 1] = 103
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(first.shown and first.hideCount == 0, "a stack update must not hide the pin")
+    assert(#first.quests == 2 and first.quests[1].id == 101 and first.quests[2].id == 103,
+        "the existing frame must pick up the added quest")
+    assert(ns.MapPins:GetStatus().count == 1)
+end
+
+cases["map_pins_runtime.staged_refresh_discards_work_when_combat_starts"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    ns.MapPins:Refresh("initial")
+    local existing = visiblePin()
+    existing.hideCount = 0
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+    assert(existing.shown and existing.hideCount == 0,
+        "staging another pin set must leave the current set visible")
+
+    local combat = true
+    InCombatLockdown = function() return combat end
+    local getMapID = WorldMapFrame.GetMapID
+    local isShown = WorldMapFrame.IsShown
+    local getCanvas = WorldMapFrame.GetCanvas
+    local getScale = WorldMapFrame.GetCanvasScale
+    WorldMapFrame.GetMapID = function() error("map read in combat") end
+    WorldMapFrame.IsShown = function() error("map read in combat") end
+    WorldMapFrame.GetCanvas = function() error("map read in combat") end
+    WorldMapFrame.GetCanvasScale = function() error("map read in combat") end
+    local callback = timerQueue[1]
+    timerQueue = {}
+    callback()
+    assert(ns.MapPins:GetStatus().mode == "combat-deferred")
+    assert(existing.shown and existing.hideCount == 0,
+        "discarding staged work must not hide the current pins")
+    WorldMapFrame.GetMapID = getMapID
+    WorldMapFrame.IsShown = isShown
+    WorldMapFrame.GetCanvas = getCanvas
+    WorldMapFrame.GetCanvasScale = getScale
+
+    combat = false
+    ns.MapPins:Refresh("PLAYER_REGEN_ENABLED")
+    runTimers()
+    assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 81)
+    assert(existing.questID == 101 and existing.shown and existing.hideCount == 0,
+        "the retained pin must survive the post-combat refresh")
+end
+
+cases["map_pins_runtime.clear_cancels_staged_refresh_before_timers_commit"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    ns.MapPins:Refresh("initial")
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("QUEST_LOG_UPDATE")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+
+    options.enabled = false
+    ns.MapPins:Clear()
+    local queued = timerQueue
+    timerQueue = {}
+    for i = 1, #queued do queued[i]() end
+    assert(ns.MapPins:GetStatus().count == 0, "clearing must invalidate the pending staged set")
+    for _, frame in ipairs(renderedPins) do
+        assert(not frame.shown, "a cleared staged refresh must not acquire or show pins")
+    end
+end
+
 cases["map_pins_runtime.breadcrumb_quests_are_labelled_in_tooltips"] = function()
     setupPinRendering()
     ns.Quests[101].isBreadcrumb = true
@@ -6275,6 +6831,138 @@ cases["map_pins_runtime.breadcrumb_pin_hides_when_follow_up_done"] = function()
     ns.MapPins:Refresh("follow-up in log")
     assert(not ns.MapPins:GetStatus().paintedIDs[201],
         "a started follow-up hides the breadcrumb pin")
+end
+
+cases["core_runtime.refresh_requests_cancel_staged_pins_and_keep_data_reason"] = function()
+    local cancels = 0
+    ns = {
+        MapPins = {
+            CancelPendingRefresh = function() cancels = cancels + 1 end,
+            Refresh = function() end,
+        },
+    }
+    CreateFrame = function()
+        return {
+            SetScript = function() end,
+            RegisterEvent = function() end,
+        }
+    end
+    InCombatLockdown = function() return false end
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
+    local refreshed
+    local originalRefreshNow = ns.RefreshNow
+    ns.RefreshNow = function(reason)
+        refreshed = reason
+        originalRefreshNow(reason)
+    end
+
+    ns.RequestRefresh("settings")
+    assert(cancels == 1 and #timerQueue == 1)
+    ns.RequestRefresh("map-display")
+    assert(cancels == 1, "a display update must not cancel staged work")
+    assert(#timerQueue == 1)
+    local callback = timerQueue[1]
+    timerQueue = {}
+    callback()
+    assert(refreshed == "settings", "a display update must not replace the pending data refresh")
+
+    for _, lower in ipairs({ "map-show", "map-show-layout", "canvas-zero", "quest-hidden" }) do
+        refreshed = nil
+        cancels = 0
+        timerQueue = {}
+        ns.RequestRefresh("SKILL_LINES_CHANGED")
+        assert(cancels == 1 and #timerQueue == 1)
+        ns.RequestRefresh(lower)
+        assert(cancels == 1, lower .. " must not cancel staged work after a data request")
+        assert(#timerQueue == 1)
+        timerQueue[1]()
+        assert(refreshed == "SKILL_LINES_CHANGED",
+            lower .. " must not replace the pending data refresh")
+    end
+
+    for _, lower in ipairs({ "map-show", "map-show-layout", "canvas-zero", "map-display" }) do
+        refreshed = nil
+        cancels = 0
+        timerQueue = {}
+        ns.RequestRefresh("quest-hidden")
+        assert(cancels == 1 and #timerQueue == 1)
+        ns.RequestRefresh(lower)
+        assert(cancels == 1 and #timerQueue == 1,
+            lower .. " must not cancel staged work after a hide request")
+        timerQueue[1]()
+        assert(refreshed == "quest-hidden",
+            lower .. " must not replace the pending hide refresh")
+    end
+
+    for _, layout in ipairs({ "map-show", "map-show-layout", "canvas-zero" }) do
+        refreshed = nil
+        cancels = 0
+        timerQueue = {}
+        ns.RequestRefresh(layout)
+        assert(cancels == 1 and #timerQueue == 1)
+        ns.RequestRefresh("SKILL_LINES_CHANGED")
+        assert(cancels == 2, "a data request must supersede and cancel lower pending work")
+        timerQueue[1]()
+        assert(refreshed == "SKILL_LINES_CHANGED")
+
+        refreshed = nil
+        cancels = 0
+        timerQueue = {}
+        ns.RequestRefresh(layout)
+        assert(cancels == 1 and #timerQueue == 1)
+        ns.RequestRefresh("quest-hidden")
+        assert(cancels == 2)
+        timerQueue[1]()
+        assert(refreshed == "quest-hidden", layout .. " must yield to a stronger hide request")
+    end
+
+    refreshed = nil
+    cancels = 0
+    timerQueue = {}
+    ns.RequestRefresh("quest-hidden")
+    assert(cancels == 1 and #timerQueue == 1)
+    ns.RequestRefresh("SKILL_LINES_CHANGED")
+    assert(cancels == 2)
+    timerQueue[1]()
+    assert(refreshed == "SKILL_LINES_CHANGED", "a data request must supersede a pending hide request")
+
+    for _, layout in ipairs({ "map-show", "map-show-layout", "canvas-zero" }) do
+        for _, display in ipairs({ "map-display", "map-changed" }) do
+            refreshed = nil
+            cancels = 0
+            timerQueue = {}
+            ns.RequestRefresh(display)
+            assert(cancels == 0 and #timerQueue == 1)
+            ns.RequestRefresh(layout)
+            assert(cancels == 1, layout .. " must supersede a pending " .. display)
+            timerQueue[1]()
+            assert(refreshed == layout)
+
+            refreshed = nil
+            cancels = 0
+            timerQueue = {}
+            ns.RequestRefresh(layout)
+            assert(cancels == 1 and #timerQueue == 1)
+            ns.RequestRefresh(display)
+            assert(cancels == 1 and #timerQueue == 1,
+                display .. " must not cancel staged work after " .. layout)
+            timerQueue[1]()
+            assert(refreshed == layout, display .. " must not replace a pending " .. layout)
+        end
+    end
+
+    for _, accepted in ipairs({ "map-show", "map-show-layout", "canvas-zero", "QUEST_TURNED_IN" }) do
+        refreshed = nil
+        cancels = 0
+        timerQueue = {}
+        ns.RequestRefresh(accepted)
+        assert(cancels == 1 and #timerQueue == 1,
+            accepted .. " must cancel staged work when accepted from idle")
+        timerQueue[1]()
+        assert(refreshed == accepted)
+    end
 end
 
 cases["core_runtime.restricted_actions_cover_combat_and_client_restrictions"] = function()
