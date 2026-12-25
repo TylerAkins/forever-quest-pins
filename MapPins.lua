@@ -259,6 +259,17 @@ local function IsOverlayDungeonMapShown()
     return IsLeatrixDungeonMapShown()
 end
 
+local function IsMapLevelHidden(mapID)
+    if ns.GetOption("showWorldMapPins") or not mapID or not (C_Map and C_Map.GetMapInfo) then
+        return false
+    end
+    local info = C_Map.GetMapInfo(mapID)
+    local mapTypes = Enum and Enum.UIMapType
+    local worldType = mapTypes and mapTypes.World or 1
+    local continentType = mapTypes and mapTypes.Continent or 2
+    return info and (info.mapType == worldType or info.mapType == continentType) or false
+end
+
 local function InvalidateCanvas()
     canvasCache = nil
     canvasCacheName = nil
@@ -1205,12 +1216,15 @@ local function ReleasePin(pin)
     pin.attNx = nil
     pin.attNy = nil
     pin.live = nil
+    pin.liveQuestID = nil
+    pin.liveQuestGiver = nil
     pin.titleReady = nil
     pin.quests = nil
     pin.icon = nil
     pin.spawnPoints = nil
     pin.spawnCount = nil
     pin.anchor = nil
+    pin._fqpVisualSignature = nil
     pool[#pool + 1] = pin
 end
 
@@ -1226,6 +1240,7 @@ function MapPins:IsRefreshingOtherMap(mapID)
 end
 
 function MapPins:Clear()
+    self:CancelPendingRefresh()
     if InCombatLockdown and InCombatLockdown() then
         return false
     end
@@ -1857,7 +1872,7 @@ local function RaisePin(pin, parent)
     end
 end
 
-local function ApplyPinPoint(pin, parent)
+local function ApplyPinPoint(pin, parent, deferShow)
     if pin.GetParent and pin:GetParent() == pinLayer then
         parent = pinLayerCanvas
     end
@@ -1896,9 +1911,11 @@ local function ApplyPinPoint(pin, parent)
     end
     RaisePin(pin, layer)
     pin:SetAlpha(1)
-    pin:Show()
     pin:ClearAllPoints()
     pin:SetPoint("CENTER", layer, "TOPLEFT", ox / pinScale, oy / pinScale)
+    if not deferShow then
+        pin:Show()
+    end
     pinMoves = pinMoves + 1
     return true
 end
@@ -1913,9 +1930,9 @@ end
 ReprojectStitchedPins = function(mapID)
     local oldMap = lastStatus.viewedMap
     if not oldMap or not mapID then return false end
-    if oldMap == mapID then return true end
     -- Nothing to reproject; let the caller paint the new map instead.
     if #active == 0 then return false end
+    if oldMap == mapID then return true end
     local u, v = OpenMapAPI.WorldFromMap(oldMap, 0.5, 0.5)
     if not u or not v or not OpenMapAPI.MapFromWorld(mapID, u, v) then return false end
     local function project(x, y)
@@ -1928,6 +1945,8 @@ ReprojectStitchedPins = function(mapID)
         pin.nx, pin.ny = project(pin.attNx, pin.attNy)
         pin.attNx, pin.attNy = pin.nx, pin.ny
         pin.live = nil
+        pin.liveQuestID = nil
+        pin.liveQuestGiver = nil
         if pin.SetMouseClickEnabled then pin:SetMouseClickEnabled(PinClicksEnabled()) end
         for _, point in ipairs(pin.spawnPoints or {}) do
             point.nx, point.ny = project(point.nx, point.ny)
@@ -1960,6 +1979,7 @@ local function AcquirePin(parent)
         pin._fqpGetCenter = pin.GetCenter
     end
     pin:SetParent(layer)
+    pin:Hide()
     if pin.EnableMouse then
         pin:EnableMouse(true)
         pin:SetMouseClickEnabled(PinClicksEnabled())
@@ -2059,7 +2079,7 @@ local function GetRefreshBudgetMS()
     return MAX_REFRESH_BUDGET_MS
 end
 
-local function PlacePin(parent, nx, ny, questID, data, reason, live, spawnPoints, anchor)
+local function StagePin(staged, nx, ny, questID, data, reason, spawnPoints, anchor)
     if not spawnPoints then
         spawnPoints = { {
             nx = nx,
@@ -2069,44 +2089,215 @@ local function PlacePin(parent, nx, ny, questID, data, reason, live, spawnPoints
             y = data and data.y,
         } }
     end
-    for i = 1, #active do
-        local existing = active[i]
+    for i = 1, #staged do
+        local existing = staged[i]
         if SameSpot(existing.nx, existing.ny, nx, ny) then
-            existing.quests = existing.quests or { { id = existing.questID, data = existing.data, reason = existing.reason } }
-            local alreadyListed = PinAlreadyListsQuest(existing, questID)
-            if not alreadyListed then
+            if not PinAlreadyListsQuest(existing, questID) then
                 existing.quests[#existing.quests + 1] = { id = questID, data = data, reason = reason }
             else
                 -- A stacked pin keeps the first quest's count and cloud. Summing
                 -- another quest's points would misreport both quests.
                 AppendSpawnPoints(existing, spawnPoints)
             end
-            SetPinTexture(existing)
-            ApplyPinPoint(existing, parent)
             ns.PrefetchQuestInfo(questID, data)
-            return true
+            return existing
         end
     end
-    local pin = AcquirePin(parent)
-    pin.questID = questID
-    pin.data = data
-    pin.reason = reason
-    pin.nx = nx
-    pin.ny = ny
-    pin.attNx = nx
-    pin.attNy = ny
-    pin.live = live and true or nil
-    pin.quests = { { id = questID, data = data, reason = reason } }
-    local _, titleReady = ns.GetQuestTitle(questID)
-    pin.titleReady = titleReady
-    pin.anchor = anchor or spawnPoints[1]
+    local pin = {
+        questID = questID,
+        data = data,
+        reason = reason,
+        nx = nx,
+        ny = ny,
+        attNx = nx,
+        attNy = ny,
+        quests = { { id = questID, data = data, reason = reason } },
+        anchor = anchor or spawnPoints[1],
+    }
     AppendSpawnPoints(pin, spawnPoints)
-    SetPinTexture(pin)
-    ApplyPinPoint(pin, parent)
-    pin:Show()
-    active[#active + 1] = pin
+    staged[#staged + 1] = pin
     ns.PrefetchQuestInfo(questID, data)
+    return pin
+end
+
+local function SamePinContent(pin, staged)
+    if pin.questID ~= staged.questID or pin.data ~= staged.data or pin.reason ~= staged.reason then
+        return false
+    end
+    local quests = pin.quests
+    if not quests or #quests ~= #staged.quests then
+        return false
+    end
+    for i = 1, #quests do
+        local current, desired = quests[i], staged.quests[i]
+        if current.id ~= desired.id or current.data ~= desired.data or current.reason ~= desired.reason then
+            return false
+        end
+    end
+    if pin.spawnCount ~= staged.spawnCount or #pin.spawnPoints ~= #staged.spawnPoints then
+        return false
+    end
+    for i = 1, #pin.spawnPoints do
+        local current, desired = pin.spawnPoints[i], staged.spawnPoints[i]
+        if current.nx ~= desired.nx or current.ny ~= desired.ny
+            or current.mapID ~= desired.mapID or current.x ~= desired.x or current.y ~= desired.y then
+            return false
+        end
+    end
+    local currentAnchor, desiredAnchor = pin.anchor, staged.anchor
+    if currentAnchor.mapID ~= desiredAnchor.mapID
+        or currentAnchor.x ~= desiredAnchor.x or currentAnchor.y ~= desiredAnchor.y then
+        return false
+    end
     return true
+end
+
+local function ApplyStagedPin(pin, staged, keepLive)
+    pin.questID = staged.questID
+    pin.data = staged.data
+    pin.reason = staged.reason
+    pin.attNx, pin.attNy = staged.attNx, staged.attNy
+    pin.quests = staged.quests
+    pin.anchor = staged.anchor
+    pin.spawnPoints = staged.spawnPoints
+    pin.spawnCount = staged.spawnCount
+    local _, titleReady = ns.GetQuestTitle(pin.questID)
+    pin.titleReady = titleReady
+    if not keepLive then
+        pin.nx, pin.ny = staged.nx, staged.ny
+        pin.live = nil
+        pin.liveQuestID = nil
+        pin.liveQuestGiver = nil
+    end
+end
+
+local function PinVisualSignature(pin)
+    local instance = IsInstanceOnly(pin)
+    local classQuest = not instance and IsClassOnly(pin)
+    local profession = not instance and not classQuest and IsProfessionOnly(pin)
+    local bookQuest = not instance and not classQuest and not profession
+        and ns.GetOption("showBookIcon") and IsBookOnly(pin)
+    local repeatable = not instance and not classQuest and not profession
+        and not bookQuest and IsRepeatableOnly(pin)
+    local highlight = ns.GetOption("highlightNewQuests") and HasForeverNewQuest(pin) and true or false
+    return table.concat({
+        tostring(instance), tostring(classQuest), tostring(profession), tostring(bookQuest),
+        tostring(repeatable), tostring(highlight),
+    }, ":")
+end
+
+local function RefreshHoveredPin(pin)
+    if hoveredPin ~= pin then
+        return
+    end
+    local tooltip = gamepadTooltipPin == pin and gamepadTooltip or HoverTooltip()
+    ShowTooltip(pin, tooltip)
+end
+
+local function RepositionDisplayedPins()
+    MapPins:RepositionAll()
+    if hoveredPin then
+        RefreshHoveredPin(hoveredPin)
+    end
+end
+
+local function CommitStagedPin(parent, record, pin)
+    local contentChanged = false
+    local newPin = pin == nil
+    local previousSize = pin and pin.placedSize
+    if pin then
+        local sameContent = SamePinContent(pin, record)
+        local keepLive = pin.live and pin.liveQuestID == record.questID
+            and pin.liveQuestGiver == QuestGiverID(record.data)
+        if not sameContent or (pin.live and not keepLive) then
+            ApplyStagedPin(pin, record, keepLive and true or false)
+            contentChanged = not sameContent
+        end
+    else
+        pin = AcquirePin(parent)
+        ApplyStagedPin(pin, record, false)
+    end
+    local signature = PinVisualSignature(pin)
+    local visualChanged = pin._fqpVisualSignature ~= signature
+    pin._fqpVisualSignature = signature
+    local placed = ApplyPinPoint(pin, parent, newPin)
+    RaisePin(pin, pin:GetParent())
+    if newPin or contentChanged or visualChanged or pin.placedSize ~= previousSize then
+        SetPinTexture(pin)
+    end
+    if placed and not (pin.IsShown and pin:IsShown()) then
+        pin:Show()
+    end
+    return pin
+end
+
+local function CommitProgressivePins(parent, dirty)
+    for i = 1, #dirty do
+        local record = dirty[i]
+        if record.frame then
+            CommitStagedPin(parent, record, record.frame)
+        else
+            local pin = CommitStagedPin(parent, record, nil)
+            record.frame = pin
+            active[#active + 1] = pin
+        end
+    end
+    SyncPinClicks()
+    if hoveredPin then
+        RefreshHoveredPin(hoveredPin)
+    end
+end
+
+local function CommitStagedPins(parent, staged)
+    local matched = {}
+    local nextActive = {}
+    for i = 1, #staged do
+        local record = staged[i]
+        local pin = record.frame
+        if pin and matched[pin] then
+            pin = nil
+        elseif pin then
+            matched[pin] = true
+        end
+        if not pin then
+            for j = 1, #active do
+                local candidate = active[j]
+                if not matched[candidate]
+                    and SameSpot(candidate.attNx or candidate.nx, candidate.attNy or candidate.ny,
+                        record.attNx, record.attNy) then
+                    pin = candidate
+                    matched[candidate] = true
+                    break
+                end
+            end
+        end
+        pin = CommitStagedPin(parent, record, pin)
+        record.frame = pin
+        matched[pin] = true
+        nextActive[#nextActive + 1] = pin
+    end
+    for i = 1, #active do
+        local pin = active[i]
+        if not matched[pin] then
+            if hoveredPin == pin then
+                hoveredPin = nil
+                if GameTooltip and GameTooltip.Hide then
+                    GameTooltip:Hide()
+                end
+                HideGamepadTooltip()
+                HideSpawnCloud()
+            end
+            ReleasePin(pin)
+        end
+    end
+    wipe(active)
+    for i = 1, #nextActive do
+        active[i] = nextActive[i]
+    end
+    SyncPinClicks()
+    if hoveredPin then
+        RefreshHoveredPin(hoveredPin)
+    end
 end
 
 local function CandidateMapIDs(viewedMapID, byMap)
@@ -2522,8 +2713,10 @@ function MapPins:SnapToQuestGivers()
         end
     end
     local chosen = {}
+    local chosenGiver = {}
     for qg, best in pairs(nearest) do
         chosen[best.pin] = liveByNpc[qg]
+        chosenGiver[best.pin] = qg
     end
     for i = 1, #active do
         local pin = active[i]
@@ -2532,11 +2725,15 @@ function MapPins:SnapToQuestGivers()
             pin.nx = live.x
             pin.ny = live.y
             pin.live = true
+            pin.liveQuestID = pin.questID
+            pin.liveQuestGiver = chosenGiver[pin]
             ApplyPinPoint(pin, parent)
         elseif pin.live then
             pin.nx = pin.attNx or pin.nx
             pin.ny = pin.attNy or pin.ny
             pin.live = nil
+            pin.liveQuestID = nil
+            pin.liveQuestGiver = nil
             ApplyPinPoint(pin, parent)
         end
     end
@@ -2555,7 +2752,9 @@ function MapPins:Refresh(reason)
     -- Clear refuses to run in combat, so a refresh there would stack a second
     -- pin set. Defer the whole refresh until PLAYER_REGEN_ENABLED.
     if InCombatLockdown and InCombatLockdown() then
+        self:CancelPendingRefresh()
         lastStatus.mode = "combat-deferred"
+        lastStatus.count = #active
         return
     end
     if PlayerIsInInstance() then
@@ -2573,7 +2772,7 @@ function MapPins:Refresh(reason)
     if IsOverlayDungeonMapShown() then
         -- The visible map is another addon's dungeon art; the world map's ID
         -- still points at the zone underneath, so none of its pins belong on it.
-        self:CancelPendingRefresh()
+        self:Clear()
         lastStatus.mode = "overlay-dungeon"
         hoveredPin = nil
         HideGamepadTooltip()
@@ -2597,57 +2796,76 @@ function MapPins:Refresh(reason)
         and not refreshJob
         and lastStatus.mode == "canvas"
         and lastStatus.viewedMap == viewedMapID
-        and lastStatus.stitched == IsOpenMapStitched() then
+        and lastStatus.stitched == IsOpenMapStitched()
+        and ns.GetOption("enabled")
+        and not IsMapLevelHidden(viewedMapID) then
         displaySkips = displaySkips + 1
-        MapPins:RepositionAll()
+        RepositionDisplayedPins()
         return
     end
-    self:CancelPendingRefresh()
+    if (reason == "map-display" or reason == "map-changed")
+        and refreshJob
+        and refreshJob.mapID == viewedMapID
+        and lastStatus.viewedMap == viewedMapID
+        and lastStatus.stitched == IsOpenMapStitched() then
+        displaySkips = displaySkips + 1
+        RepositionDisplayedPins()
+        return
+    end
     local stitched = IsOpenMapStitched()
-    if stitched and stitchedPins and (reason == "map-changed" or reason == "map-display") then
+    local keepActive = #active > 0
+        and lastStatus.viewedMap == viewedMapID
+        and lastStatus.stitched == stitched
+        and (lastStatus.mode == "canvas" or lastStatus.mode == "painting"
+            or lastStatus.mode == "combat-deferred")
+    self:CancelPendingRefresh()
+    if not keepActive and stitched and stitchedPins
+        and (reason == "map-changed" or reason == "map-display") then
         if ReprojectStitchedPins(ns.GetViewedMapID()) then return end
     end
-    self:Clear()
-    stitchedPins = false
+    if not keepActive then
+        self:Clear()
+        stitchedPins = false
+    end
     refreshCount = refreshCount + 1
     lastRefreshReason = reason or "manual"
     lastStatus.lastError = nil
     lastStatus.mode = "canvas"
 
     if not ns.GetOption("enabled") then
+        if keepActive then self:Clear() end
         lastStatus.mode = "disabled"
         return
     end
     if not WorldMapFrame or (WorldMapFrame.IsShown and not WorldMapFrame:IsShown()) then
+        if keepActive then self:Clear() end
         lastStatus.mode = "hidden"
         return
     end
 
     lastStatus.viewedMap = viewedMapID
     if not viewedMapID then
+        if keepActive then self:Clear() end
         lastStatus.lastError = "no-map-id"
         lastStatus.mode = "no-map"
         return
     end
 
-    if not ns.GetOption("showWorldMapPins") and C_Map and C_Map.GetMapInfo then
-        local info = C_Map.GetMapInfo(viewedMapID)
-        local mapTypes = Enum and Enum.UIMapType
-        local worldType = mapTypes and mapTypes.World or 1
-        local continentType = mapTypes and mapTypes.Continent or 2
-        if info and (info.mapType == worldType or info.mapType == continentType) then
-            lastStatus.mode = "map-level-hidden"
-            return
-        end
+    if IsMapLevelHidden(viewedMapID) then
+        if keepActive then self:Clear() end
+        lastStatus.mode = "map-level-hidden"
+        return
     end
 
     local canvas = GetCanvas()
     if not canvas or not canvas.GetWidth then
+        if keepActive then self:Clear() end
         lastStatus.lastError = "no-canvas"
         lastStatus.mode = "no-canvas"
         return
     end
     if (canvas:GetWidth() or 0) < 1 or (canvas:GetHeight() or 0) < 1 then
+        if keepActive then self:Clear() end
         lastStatus.lastError = "canvas-zero"
         lastStatus.mode = "canvas-zero"
         lastStatus.zeroRetries = (lastStatus.zeroRetries or 0) + 1
@@ -2657,13 +2875,17 @@ function MapPins:Refresh(reason)
         return
     end
     lastStatus.zeroRetries = 0
-    stitchedPins = stitched
-    lastStatus.stitched = stitched
-    lastStatus.paintedIDs = {}
+    if not keepActive then
+        stitchedPins = stitched
+        lastStatus.stitched = stitched
+        lastStatus.paintedIDs = {}
+    end
 
     local byMap = ns.ByMap or {}
     local quests = ns.Quests or {}
-    local painted = 0
+    local staged = {}
+    local dirty = {}
+    local dirtySet = {}
     local seen = {}
     local maps = CandidateMapIDs(viewedMapID, byMap)
 
@@ -2687,12 +2909,12 @@ function MapPins:Refresh(reason)
         local clusters = ClusterSpawnPoints(canvas, points)
         for i = 1, #clusters do
             local anchor = ChooseSpawnAnchor(clusters[i], viewedMapID)
-            local before = #active
-            if anchor and PlacePin(canvas, anchor.nx, anchor.ny, questID, data, why, false, clusters[i], anchor) then
-                if #active > before then
-                    painted = painted + 1
+            if anchor then
+                local record = StagePin(staged, anchor.nx, anchor.ny, questID, data, why, clusters[i], anchor)
+                if record and not dirtySet[record] then
+                    dirtySet[record] = true
+                    dirty[#dirty + 1] = record
                 end
-                lastStatus.paintedIDs[questID] = true
             end
         end
     end
@@ -2714,7 +2936,7 @@ function MapPins:Refresh(reason)
     end
 
     lastStatus.mode = "painting"
-    local job = { generation = refreshGeneration, mapID = viewedMapID, index = 1 }
+    local job = { generation = refreshGeneration, mapID = viewedMapID, index = 1, progressive = not keepActive }
     refreshJob = job
     local function processBatch()
         if refreshJob ~= job or job.generation ~= refreshGeneration then
@@ -2723,6 +2945,7 @@ function MapPins:Refresh(reason)
         if InCombatLockdown and InCombatLockdown() then
             refreshJob = nil
             lastStatus.mode = "combat-deferred"
+            lastStatus.count = #active
             return
         end
         if not WorldMapFrame or (WorldMapFrame.IsShown and not WorldMapFrame:IsShown())
@@ -2749,14 +2972,42 @@ function MapPins:Refresh(reason)
             end
         end
 
-        lastStatus.count = painted
         if job.index <= #candidates then
+            if job.progressive then
+                for i = 1, #dirty do
+                    for j = 1, #dirty[i].quests do
+                        lastStatus.paintedIDs[dirty[i].quests[j].id] = true
+                    end
+                end
+                CommitProgressivePins(canvas, dirty)
+                dirty = {}
+                dirtySet = {}
+                lastStatus.count = #active
+            else
+                lastStatus.count = #staged
+            end
             C_Timer.After(0, processBatch)
+            return
+        end
+        if InCombatLockdown and InCombatLockdown() then
+            refreshJob = nil
+            lastStatus.mode = "combat-deferred"
+            lastStatus.count = #active
             return
         end
 
         refreshJob = nil
+        CommitStagedPins(canvas, staged)
+        stitchedPins = stitched
+        lastStatus.stitched = stitched
         lastStatus.mode = "canvas"
+        lastStatus.count = #active
+        lastStatus.paintedIDs = {}
+        for i = 1, #staged do
+            for j = 1, #staged[i].quests do
+                lastStatus.paintedIDs[staged[i].quests[j].id] = true
+            end
+        end
         if job.refreshAfter then
             ns.RequestRefresh("quest-level")
         end
@@ -2858,7 +3109,7 @@ local function OnDisplayStateChanged()
     if MapPins:IsRefreshingOtherMap(viewedMapID) then
         MapPins:CancelPendingRefresh()
     elseif stitchedPins and IsOpenMapStitched() and ReprojectStitchedPins(viewedMapID) then
-        MapPins:RepositionAll()
+        RepositionDisplayedPins()
         return
     end
     local previousMapID = lastStatus.viewedMap
@@ -2908,6 +3159,17 @@ local function OnMapClose()
     HidePinLayer()
 end
 
+if mapWatch.RegisterEvent then
+    mapWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
+end
+mapWatch:SetScript("OnEvent", function()
+    if refreshJob then
+        MapPins:CancelPendingRefresh()
+        lastStatus.mode = "combat-deferred"
+        lastStatus.count = #active
+    end
+end)
+
 mapWatch:SetScript("OnUpdate", function(_, elapsed)
     if InCombatLockdown and InCombatLockdown() then
         -- Pins cannot be repositioned without reading map state, which taints
@@ -2915,6 +3177,11 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
         -- them stale, so hide them for the fight and put them back afterward.
         if not combatPinsHidden then
             combatPinsHidden = true
+            if refreshJob then
+                MapPins:CancelPendingRefresh()
+                lastStatus.mode = "combat-deferred"
+                lastStatus.count = #active
+            end
             hoveredPin = nil
             HideGamepadTooltip()
             HideSpawnCloud()
@@ -2972,7 +3239,11 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
         if not customDungeonMapShown then
             customDungeonMapShown = true
             lastStatus.mode = "overlay-dungeon"
-            MapPins:CancelPendingRefresh()
+            if refreshJob then
+                MapPins:Clear()
+            else
+                MapPins:CancelPendingRefresh()
+            end
             hoveredPin = nil
             HideGamepadTooltip()
             HideSpawnCloud()
