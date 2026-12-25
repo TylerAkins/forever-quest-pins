@@ -6477,6 +6477,38 @@ cases["map_pins_runtime.display_refresh_keeps_an_active_staged_job"] = function(
     assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 81)
 end
 
+cases["map_pins_runtime.first_paint_shows_pins_as_each_batch_finishes"] = function()
+    setupPinRendering()
+    local timerQueue = {}
+    C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
+    local function runTimers()
+        while #timerQueue > 0 do
+            local queued = timerQueue
+            timerQueue = {}
+            for i = 1, #queued do queued[i]() end
+        end
+    end
+    ns.Quests, ns.ByMap = {}, { [1] = {} }
+    for i = 1, 80 do
+        local questID = 1000 + i
+        ns.Quests[questID] = { mapID = 1, x = (i % 10) * 8 + 3, y = math.floor(i / 10) * 8 + 3 }
+        ns.ByMap[1][#ns.ByMap[1] + 1] = questID
+    end
+    ns.MapPins:Refresh("initial")
+    local shown = 0
+    for _, frame in ipairs(renderedPins) do
+        if frame.questID and frame.shown then shown = shown + 1 end
+    end
+    assert(ns.MapPins:GetStatus().mode == "painting" and shown == 60,
+        "the first batch must be visible before the scan finishes")
+    runTimers()
+    shown = 0
+    for _, frame in ipairs(renderedPins) do
+        if frame.questID and frame.shown then shown = shown + 1 end
+    end
+    assert(ns.MapPins:GetStatus().mode == "canvas" and shown == 80)
+end
+
 cases["map_pins_runtime.new_pins_show_only_after_texture_and_layout"] = function()
     setupPinRendering()
     ns.MapPins:Refresh("initial")
@@ -6981,6 +7013,15 @@ cases["core_runtime.refresh_requests_cancel_staged_pins_and_keep_data_reason"] =
         timerQueue[1]()
         assert(refreshed == accepted)
     end
+
+    refreshed = nil
+    cancels = 0
+    timerQueue = {}
+    ns.RequestRefresh("quest-level")
+    assert(cancels == 0 and #timerQueue == 1,
+        "quest-level loads must defer to the active map paint instead of canceling it")
+    timerQueue[1]()
+    assert(refreshed == "quest-level")
 end
 
 cases["core_runtime.restricted_actions_cover_combat_and_client_restrictions"] = function()

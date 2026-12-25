@@ -134,6 +134,10 @@ local function RefreshPriority(reason)
     return LAYOUT_REFRESH_PRIORITY[reason] or 4
 end
 
+local DEFERRED_REFRESH = {
+    ["quest-level"] = true,
+}
+
 function ns.RequestRefresh(reason)
     reason = reason or ns.pendingReason
     local priority = RefreshPriority(reason)
@@ -141,7 +145,8 @@ function ns.RequestRefresh(reason)
     if pending and priority < pendingPriority then
         return
     end
-    if priority > 1 and ns.MapPins and ns.MapPins.CancelPendingRefresh then
+    if priority > 1 and not DEFERRED_REFRESH[reason]
+        and ns.MapPins and ns.MapPins.CancelPendingRefresh then
         ns.MapPins:CancelPendingRefresh()
     end
     ns.pendingReason = reason

@@ -2100,7 +2100,7 @@ local function StagePin(staged, nx, ny, questID, data, reason, spawnPoints, anch
                 AppendSpawnPoints(existing, spawnPoints)
             end
             ns.PrefetchQuestInfo(questID, data)
-            return
+            return existing
         end
     end
     local pin = {
@@ -2117,6 +2117,7 @@ local function StagePin(staged, nx, ny, questID, data, reason, spawnPoints, anch
     AppendSpawnPoints(pin, spawnPoints)
     staged[#staged + 1] = pin
     ns.PrefetchQuestInfo(questID, data)
+    return pin
 end
 
 local function SamePinContent(pin, staged)
@@ -2200,49 +2201,79 @@ local function RepositionDisplayedPins()
     end
 end
 
+local function CommitStagedPin(parent, record, pin)
+    local contentChanged = false
+    local newPin = pin == nil
+    local previousSize = pin and pin.placedSize
+    if pin then
+        local sameContent = SamePinContent(pin, record)
+        local keepLive = pin.live and pin.liveQuestID == record.questID
+            and pin.liveQuestGiver == QuestGiverID(record.data)
+        if not sameContent or (pin.live and not keepLive) then
+            ApplyStagedPin(pin, record, keepLive and true or false)
+            contentChanged = not sameContent
+        end
+    else
+        pin = AcquirePin(parent)
+        ApplyStagedPin(pin, record, false)
+    end
+    local signature = PinVisualSignature(pin)
+    local visualChanged = pin._fqpVisualSignature ~= signature
+    pin._fqpVisualSignature = signature
+    local placed = ApplyPinPoint(pin, parent, newPin)
+    RaisePin(pin, pin:GetParent())
+    if newPin or contentChanged or visualChanged or pin.placedSize ~= previousSize then
+        SetPinTexture(pin)
+    end
+    if placed and not (pin.IsShown and pin:IsShown()) then
+        pin:Show()
+    end
+    return pin
+end
+
+local function CommitProgressivePins(parent, dirty)
+    for i = 1, #dirty do
+        local record = dirty[i]
+        if record.frame then
+            CommitStagedPin(parent, record, record.frame)
+        else
+            local pin = CommitStagedPin(parent, record, nil)
+            record.frame = pin
+            active[#active + 1] = pin
+        end
+    end
+    SyncPinClicks()
+    if hoveredPin then
+        RefreshHoveredPin(hoveredPin)
+    end
+end
+
 local function CommitStagedPins(parent, staged)
     local matched = {}
     local nextActive = {}
     for i = 1, #staged do
         local record = staged[i]
-        local pin
-        for j = 1, #active do
-            local candidate = active[j]
-            if not matched[candidate]
-                and SameSpot(candidate.attNx or candidate.nx, candidate.attNy or candidate.ny,
-                    record.attNx, record.attNy) then
-                pin = candidate
-                matched[candidate] = true
-                break
+        local pin = record.frame
+        if pin and matched[pin] then
+            pin = nil
+        elseif pin then
+            matched[pin] = true
+        end
+        if not pin then
+            for j = 1, #active do
+                local candidate = active[j]
+                if not matched[candidate]
+                    and SameSpot(candidate.attNx or candidate.nx, candidate.attNy or candidate.ny,
+                        record.attNx, record.attNy) then
+                    pin = candidate
+                    matched[candidate] = true
+                    break
+                end
             end
         end
-        local contentChanged = false
-        local newPin = false
-        local previousSize = pin and pin.placedSize
-        if pin then
-            local sameContent = SamePinContent(pin, record)
-            local keepLive = pin.live and pin.liveQuestID == record.questID
-                and pin.liveQuestGiver == QuestGiverID(record.data)
-            if not sameContent or (pin.live and not keepLive) then
-                ApplyStagedPin(pin, record, keepLive and true or false)
-                contentChanged = not sameContent
-            end
-        else
-            pin = AcquirePin(parent)
-            ApplyStagedPin(pin, record, false)
-            newPin = true
-        end
-        local signature = PinVisualSignature(pin)
-        local visualChanged = pin._fqpVisualSignature ~= signature
-        pin._fqpVisualSignature = signature
-        local placed = ApplyPinPoint(pin, parent, newPin)
-        RaisePin(pin, pin:GetParent())
-        if newPin or contentChanged or visualChanged or pin.placedSize ~= previousSize then
-            SetPinTexture(pin)
-        end
-        if placed and not (pin.IsShown and pin:IsShown()) then
-            pin:Show()
-        end
+        pin = CommitStagedPin(parent, record, pin)
+        record.frame = pin
+        matched[pin] = true
         nextActive[#nextActive + 1] = pin
     end
     for i = 1, #active do
@@ -2853,6 +2884,8 @@ function MapPins:Refresh(reason)
     local byMap = ns.ByMap or {}
     local quests = ns.Quests or {}
     local staged = {}
+    local dirty = {}
+    local dirtySet = {}
     local seen = {}
     local maps = CandidateMapIDs(viewedMapID, byMap)
 
@@ -2877,7 +2910,11 @@ function MapPins:Refresh(reason)
         for i = 1, #clusters do
             local anchor = ChooseSpawnAnchor(clusters[i], viewedMapID)
             if anchor then
-                StagePin(staged, anchor.nx, anchor.ny, questID, data, why, clusters[i], anchor)
+                local record = StagePin(staged, anchor.nx, anchor.ny, questID, data, why, clusters[i], anchor)
+                if record and not dirtySet[record] then
+                    dirtySet[record] = true
+                    dirty[#dirty + 1] = record
+                end
             end
         end
     end
@@ -2899,7 +2936,7 @@ function MapPins:Refresh(reason)
     end
 
     lastStatus.mode = "painting"
-    local job = { generation = refreshGeneration, mapID = viewedMapID, index = 1 }
+    local job = { generation = refreshGeneration, mapID = viewedMapID, index = 1, progressive = not keepActive }
     refreshJob = job
     local function processBatch()
         if refreshJob ~= job or job.generation ~= refreshGeneration then
@@ -2935,8 +2972,20 @@ function MapPins:Refresh(reason)
             end
         end
 
-        lastStatus.count = #staged
         if job.index <= #candidates then
+            if job.progressive then
+                for i = 1, #dirty do
+                    for j = 1, #dirty[i].quests do
+                        lastStatus.paintedIDs[dirty[i].quests[j].id] = true
+                    end
+                end
+                CommitProgressivePins(canvas, dirty)
+                dirty = {}
+                dirtySet = {}
+                lastStatus.count = #active
+            else
+                lastStatus.count = #staged
+            end
             C_Timer.After(0, processBatch)
             return
         end
