@@ -4267,9 +4267,17 @@ cases["map_pins_runtime.nearby_spawn_points_share_one_counted_pin_and_hover_clou
     assert(pin.Badge == nil, "count badge should not be drawn")
     assert(status.cloudCount == 0, "cloud before hover " .. tostring(status.cloudCount))
 
+    local canvasScale = 1
+    WorldMapFrame.GetCanvasScale = function() return canvasScale end
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
     pin.scripts.OnEnter(pin)
     assert(status.cloudCount == 3, "cloud after hover " .. tostring(status.cloudCount))
     assert(tooltipHas("3 possible spawn locations"), "tooltip count line")
+    canvasScale = 2
+    mapWatch.scripts.OnUpdate(mapWatch, 0.1)
+    assert(status.cloudCount == 0, "scale change clears the cloud before repositioning")
+    ns.MapPins:Refresh("map-display")
+    assert(status.cloudCount == 3, "display reposition must restore the hovered spawn cloud")
     pin.scripts.OnLeave(pin)
     assert(status.cloudCount == 0, "cloud after leave " .. tostring(status.cloudCount))
 end
@@ -6391,7 +6399,7 @@ cases["map_pins_runtime.display_updates_keep_the_existing_pin_set"] = function()
         "switching OpenMap mode still repaints")
 end
 
-cases["map_pins_runtime.stitched_display_refresh_restarts_empty_staged_paint"] = function()
+cases["map_pins_runtime.stitched_display_refresh_keeps_empty_staged_paint_running"] = function()
     setupPinRendering()
     local timerQueue = {}
     C_Timer = { After = function(_, callback) timerQueue[#timerQueue + 1] = callback end }
@@ -6401,6 +6409,12 @@ cases["map_pins_runtime.stitched_display_refresh_restarts_empty_staged_paint"] =
             timerQueue = {}
             for i = 1, #queued do queued[i]() end
         end
+    end
+    local checks = 0
+    local available = ns.IsQuestAvailable
+    ns.IsQuestAvailable = function(questID, data)
+        checks = checks + 1
+        return available(questID, data)
     end
     OpenMapAPI = {
         IsStitched = function() return true end,
@@ -6414,16 +6428,20 @@ cases["map_pins_runtime.stitched_display_refresh_restarts_empty_staged_paint"] =
         ns.ByMap[1][#ns.ByMap[1] + 1] = questID
     end
     ns.MapPins:Refresh("initial")
-    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1)
+    local refreshes = ns.MapPins:GetStatus().refreshes
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1 and checks == 60)
     ns.MapPins:Refresh("map-display")
-    assert(ns.MapPins:GetStatus().mode == "painting", "an empty stitched paint must restart")
+    assert(ns.MapPins:GetStatus().mode == "painting" and #timerQueue == 1,
+        "a stitched display refresh must leave the active staged job running")
+    assert(checks == 60 and ns.MapPins:GetStatus().refreshes == refreshes,
+        "a stitched display refresh must not restart the staged scan")
     runTimers()
     assert(ns.MapPins:GetStatus().mode == "canvas" and ns.MapPins:GetStatus().count == 80)
     local shown = 0
     for _, frame in ipairs(renderedPins) do
         if frame.questID and frame.shown then shown = shown + 1 end
     end
-    assert(shown == 80, "the restarted stitched paint must show the full pin set")
+    assert(shown == 80, "the continuing stitched paint must show the full pin set")
 end
 
 cases["map_pins_runtime.display_refresh_keeps_an_active_staged_job"] = function()

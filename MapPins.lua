@@ -2193,6 +2193,13 @@ local function RefreshHoveredPin(pin)
     ShowTooltip(pin, tooltip)
 end
 
+local function RepositionDisplayedPins()
+    MapPins:RepositionAll()
+    if hoveredPin then
+        RefreshHoveredPin(hoveredPin)
+    end
+end
+
 local function CommitStagedPins(parent, staged)
     local matched = {}
     local nextActive = {}
@@ -2762,7 +2769,7 @@ function MapPins:Refresh(reason)
         and ns.GetOption("enabled")
         and not IsMapLevelHidden(viewedMapID) then
         displaySkips = displaySkips + 1
-        MapPins:RepositionAll()
+        RepositionDisplayedPins()
         return
     end
     if (reason == "map-display" or reason == "map-changed")
@@ -2771,7 +2778,7 @@ function MapPins:Refresh(reason)
         and lastStatus.viewedMap == viewedMapID
         and lastStatus.stitched == IsOpenMapStitched() then
         displaySkips = displaySkips + 1
-        MapPins:RepositionAll()
+        RepositionDisplayedPins()
         return
     end
     local stitched = IsOpenMapStitched()
@@ -3053,7 +3060,7 @@ local function OnDisplayStateChanged()
     if MapPins:IsRefreshingOtherMap(viewedMapID) then
         MapPins:CancelPendingRefresh()
     elseif stitchedPins and IsOpenMapStitched() and ReprojectStitchedPins(viewedMapID) then
-        MapPins:RepositionAll()
+        RepositionDisplayedPins()
         return
     end
     local previousMapID = lastStatus.viewedMap
