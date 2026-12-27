@@ -2,6 +2,11 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.5.6 - 2026-12-27
+
+- Restore the quest tracker after combat when **Hide quest tracker in combat** is enabled, retrying a failed restore instead of leaving the tracker hidden.
+- Hide profession quests for professions your character does not have, including quests whose profession check collided with a weapon skill or was missing from QuestieDB.
+
 ## 1.5.5 - 2026-12-25
 
 - Keep map pins visible while quest data, map scale, filters, combat, and overlays refresh, so pins no longer flicker during normal map use.
