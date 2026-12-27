@@ -214,6 +214,8 @@ Do not call these from addon code. They write Blizzard's map, quest log, or trac
 
 Use the client's own entry points instead: `C_Map.OpenWorldMap`, `C_QuestLog.SetSelectedQuest`, `HideUIPanel(WorldMapFrame)` with `UISpecialFrames`, and `ObjectiveTrackerFrame:Show`, `Hide`, or `SetAlpha`. Open the quest log only out of combat.
 
+**Hide quest tracker in combat** saves `ObjectiveTrackerFrame:GetAlpha()` when combat starts and sets alpha to 0 directly. A restore that fails keeps the saved alpha pending and retries from the core frame's `OnUpdate` every half second, so one failed write cannot leave the tracker hidden for later combats. The alpha writes do not use the secure-call path, so a client without one still hides and restores the tracker.
+
 Super-track and user-waypoint writes go through `ns.SecureCall` or `ns.TrySecureCall` in `SecureCalls.lua`, so the write runs in secure execution when the client provides it. `Waypoints.lua` uses that path and adds a TaintWatch note around each write. A refused secure write reports failure and does not fall back to an addon-execution write.
 
 Call `ns.TaintWatch:Note(label, detail)` before every other Blizzard call that can write map, quest-log, tracker, or unit-frame state. The notes become the timeline in the capture report.

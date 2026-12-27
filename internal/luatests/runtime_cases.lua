@@ -2269,6 +2269,69 @@ assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
             assert(tracker.alpha == 0 and tracker.collapsed == true)
 
 end
+cases["quest_info_runtime.tracker_hides_and_restores_without_a_secure_path"] = function()
+
+            ns = {hideTracker=true}
+            function ns.GetOption() return ns.hideTracker end
+            function CreateFrame()
+                frame = {}
+                function frame:SetScript(name, fn) self[name] = fn end
+                function frame:RegisterEvent() end
+                return frame
+            end
+            inCombat = false
+            function UnitAffectingCombat() return inCombat end
+            CreateSecureDelegate = nil
+            securecallfunction = nil
+            assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+            tracker = {alpha=0.65, collapsed=false}
+            function tracker:GetAlpha() return self.alpha end
+            function tracker:SetAlpha(alpha) self.alpha = alpha end
+            ObjectiveTrackerFrame = tracker
+
+assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
+
+            frame.OnEvent(frame, 'PLAYER_REGEN_DISABLED')
+            assert(tracker.alpha == 0)
+            frame.OnEvent(frame, 'PLAYER_REGEN_ENABLED')
+            assert(tracker.alpha == 0.65)
+
+end
+cases["quest_info_runtime.failed_tracker_restore_stays_pending_and_retries"] = function()
+
+            ns = {hideTracker=true}
+            function ns.GetOption() return ns.hideTracker end
+            function CreateFrame()
+                frame = {}
+                function frame:SetScript(name, fn) self[name] = fn end
+                function frame:RegisterEvent() end
+                return frame
+            end
+            inCombat = false
+            function UnitAffectingCombat() return inCombat end
+            assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+            tracker = {alpha=0.65, failRestore=false}
+            function tracker:GetAlpha() return self.alpha end
+            function tracker:SetAlpha(alpha)
+                if self.failRestore and alpha > 0 then
+                    self.failRestore = false
+                    error('restore refused')
+                end
+                self.alpha = alpha
+            end
+            ObjectiveTrackerFrame = tracker
+
+assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
+
+            frame.OnEvent(frame, 'PLAYER_REGEN_DISABLED')
+            assert(tracker.alpha == 0)
+            tracker.failRestore = true
+            frame.OnEvent(frame, 'PLAYER_REGEN_ENABLED')
+            assert(tracker.alpha == 0, 'a failed restore must keep the tracker state')
+            frame.OnUpdate(frame, 0.5)
+            assert(tracker.alpha == 0.65, 'the pending restore must retry')
+
+end
 cases["quest_info_runtime.test_disabling_option_during_combat_restores_tracker"] = function()
 
             ns = {hideTracker=true}

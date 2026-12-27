@@ -46,19 +46,16 @@ local pending = false
 local accum = 0
 local taintScanned = false
 local REFRESH_GAP = 0.15
+local TRACKER_RETRY_GAP = 0.5
 local hiddenQuestTracker
 local questTrackerAlphaBeforeCombat
+local trackerRetryAccum = 0
 
 local function SetTrackerAlpha(frame, alpha)
-    if ns.TrySecureCall then
-        return ns.TrySecureCall(function(target, value)
-            target:SetAlpha(value)
-        end, frame, alpha)
+    if type(alpha) ~= "number" or (issecretvalue and issecretvalue(alpha)) then
+        alpha = 1
     end
-    -- Core loads after SecureCalls.lua in the shipped addon. Test harnesses that
-    -- load Core alone have no secure path.
-    frame:SetAlpha(alpha)
-    return true
+    return pcall(frame.SetAlpha, frame, alpha)
 end
 
 function ns.ApplyQuestTrackerCombatHide(enteringCombat)
@@ -79,9 +76,10 @@ function ns.ApplyQuestTrackerCombatHide(enteringCombat)
             SetTrackerAlpha(hiddenQuestTracker, 0)
         end
     elseif hiddenQuestTracker then
-        SetTrackerAlpha(hiddenQuestTracker, questTrackerAlphaBeforeCombat)
-        hiddenQuestTracker = nil
-        questTrackerAlphaBeforeCombat = nil
+        if SetTrackerAlpha(hiddenQuestTracker, questTrackerAlphaBeforeCombat) then
+            hiddenQuestTracker = nil
+            questTrackerAlphaBeforeCombat = nil
+        end
     end
 end
 
@@ -401,6 +399,15 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
 end)
 
 eventFrame:SetScript("OnUpdate", function(_, elapsed)
+    if hiddenQuestTracker and not InCombat() then
+        trackerRetryAccum = trackerRetryAccum + elapsed
+        if trackerRetryAccum >= TRACKER_RETRY_GAP then
+            trackerRetryAccum = 0
+            ns.ApplyQuestTrackerCombatHide(false)
+        end
+    else
+        trackerRetryAccum = 0
+    end
     if not pending or (C_Timer and C_Timer.After) then
         return
     end
