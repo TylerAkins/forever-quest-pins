@@ -35,6 +35,7 @@ Repository tools use Go 1.27 or later. The Lua runtime tests also require LuaJIT
 | `Database/QuestTagCorrections.lua` | Checked-in instance and PvP quest tag corrections |
 | `Database/DungeonChains.lua` | Generated dungeon quests and required pre-quest chains from ForeverDungeonJournal |
 | `Database/BookQuests.lua` | Hand-maintained library book pickup quest IDs for the collectible book category |
+| `Database/ProfessionQuests.lua` | Hand-maintained profession skill-line overrides for QuestieDB quests missing `requiredSkill` |
 | `Database/ZoneLevels.lua` | Hand-maintained zone level ranges copied from Leatrix Maps |
 | `Database/BreadcrumbTargets.lua` | Hand-maintained breadcrumb quest to target-zone overrides |
 | `Database/ExcludedQuests.lua` | Hand-maintained quest IDs that should never show map pins |
@@ -67,6 +68,8 @@ QuestieDB has no holiday calendar, so `Database/EventPolicy.lua` is checked in. 
 `Database/ZoneLevels.lua` is hand-maintained from Leatrix Maps' "Level range table" under **Show zone levels**. Quest Finder prefers these ranges. City entries are `false`, which suppresses a computed range. Maps Leatrix does not list fall back to the minimum levels of quests with starts in that zone.
 
 `Database/BreadcrumbTargets.lua` is hand-maintained. Quest Finder derives a breadcrumb's target zone from the record's stored `breadcrumbForQuestId` target and from follow-up quests that list it in `sourceQuestSingle` or `sourceQuestGroup`. Add an override there when the follow-up starts outside the zone the breadcrumb is meant for, or when the follow-up is missing. Values are a UiMapID or a list of map IDs. Shared eligibility hides a breadcrumb once its `breadcrumbForQuestId` target is completed or in the quest log.
+
+Shared eligibility hides quests whose `requireSkill` is a profession skill line the character does not have. `Database/ProfessionQuests.lua` is hand-maintained for profession-restricted quests whose QuestieDB `requiredSkill` is empty; the adapter fills the record only when QuestieDB has no skill. QuestieDB `requiredSkill` values are skill-line IDs; a few collide with spell IDs (197 is both Tailoring and Two-Handed Axes, 202 is both Engineering and Two-Handed Swords), so known profession skill lines are checked before `IsPlayerSpell` and `IsSpellKnown`. Specialization spell IDs outside the profession skill-line set still use the spell checks, and missing profession data keeps the quest visible.
 
 `Database/ExcludedQuests.lua` is hand-maintained and remains the source of truth for quests that should never show map pins. The QuestieDB conversion does not replace or regenerate it.
 

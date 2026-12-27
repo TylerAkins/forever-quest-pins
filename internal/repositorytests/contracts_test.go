@@ -44,6 +44,7 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		`Database\QuestTagCorrections.lua`,
 		`Database\EventPolicy.lua`,
 		`Database\DungeonChains.lua`,
+		`Database\ProfessionQuests.lua`,
 		`Database\BookQuests.lua`,
 		`Database\ZoneLevels.lua`,
 		`Database\BreadcrumbTargets.lua`,
@@ -81,7 +82,8 @@ func TestAddonTOCAndPackagingContract(t *testing.T) {
 		"Localization.lua":                  "Database\\EventPolicy.lua",
 		"Database\\EventPolicy.lua":         "Database\\QuestTagCorrections.lua",
 		"Database\\QuestTagCorrections.lua": "Database\\DungeonChains.lua",
-		"Database\\DungeonChains.lua":       "Database\\QuestieData.lua",
+		"Database\\DungeonChains.lua":       "Database\\ProfessionQuests.lua",
+		"Database\\ProfessionQuests.lua":    "Database\\QuestieData.lua",
 		"Database\\QuestieData.lua":         "Database\\ExcludedQuests.lua",
 		"Database\\ExcludedQuests.lua":      "Database\\VanillaQuests.lua",
 		"Database\\VanillaQuests.lua":       "Database\\BookQuests.lua",
@@ -347,6 +349,7 @@ func TestStaticPolicyAndCustomDataContracts(t *testing.T) {
 	}
 	for _, path := range []string{
 		"Database/BookQuests.lua",
+		"Database/ProfessionQuests.lua",
 		"Database/ZoneLevels.lua",
 		"Database/BreadcrumbTargets.lua",
 		"Database/VanillaQuests.lua",

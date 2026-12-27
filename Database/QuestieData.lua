@@ -646,6 +646,8 @@ local function BuildRecord(questID)
     local skill = questDB.requiredSkill(questID)
     if type(skill) == "table" and tonumber(skill[1]) and tonumber(skill[1]) > 0 then
         record.requireSkill = tonumber(skill[1])
+    elseif ns.ProfessionQuests and type(ns.ProfessionQuests[questID]) == "number" then
+        record.requireSkill = ns.ProfessionQuests[questID]
     end
 
     if correction and INSTANCE_TAGS[correction] then

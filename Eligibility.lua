@@ -478,6 +478,27 @@ end
 
 local knownProfessionSkills
 local professionSkillsKnown = false
+-- QuestieDB requiredSkill values are profession skill-line IDs. Some of these
+-- numbers are also spell IDs (197 is Two-Handed Axes, 202 is Two-Handed Swords),
+-- so known spell checks must not satisfy a profession requirement.
+local PROFESSION_SKILL_LINES = {
+    [129] = true, -- First Aid
+    [164] = true, -- Blacksmithing
+    [165] = true, -- Leatherworking
+    [171] = true, -- Alchemy
+    [182] = true, -- Herbalism
+    [185] = true, -- Cooking
+    [186] = true, -- Mining
+    [197] = true, -- Tailoring
+    [202] = true, -- Engineering
+    [333] = true, -- Enchanting
+    [356] = true, -- Fishing
+    [393] = true, -- Skinning
+    [755] = true, -- Jewelcrafting
+    [762] = true, -- Riding
+    [773] = true, -- Inscription
+    [794] = true, -- Archaeology
+}
 
 function ns.InvalidateProfessionCache()
     knownProfessionSkills = nil
@@ -510,13 +531,19 @@ function ns.HasRequiredSkill(requiredSkill)
     if type(requiredSkill) ~= "number" then
         return true
     end
+    local skills, known = KnownProfessionSkills()
+    if PROFESSION_SKILL_LINES[requiredSkill] then
+        if not known then
+            return true
+        end
+        return skills[requiredSkill] and true or false
+    end
     if IsPlayerSpell and IsPlayerSpell(requiredSkill) then
         return true
     end
     if IsSpellKnown and IsSpellKnown(requiredSkill) then
         return true
     end
-    local skills, known = KnownProfessionSkills()
     if not known then
         return true
     end
