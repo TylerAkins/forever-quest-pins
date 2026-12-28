@@ -1,5 +1,4 @@
-## 1.5.5 - 2026-12-25
+## 1.5.6 - 2026-12-27
 
-- Keep map pins visible while quest data, map scale, filters, combat, and overlays refresh, so pins no longer flicker during normal map use.
-- Load initial map pins in batches so large maps populate without waiting for the full scan to finish.
-- Restore a hovered pin's spawn highlights after changing the map scale.
+- Restore the quest tracker after combat when **Hide quest tracker in combat** is enabled, retrying a failed restore instead of leaving the tracker hidden.
+- Hide profession quests for professions your character does not have, including quests whose profession check collided with a weapon skill or was missing from QuestieDB.

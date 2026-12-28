@@ -20,6 +20,7 @@ Localization.lua
 Database\EventPolicy.lua
 Database\QuestTagCorrections.lua
 Database\DungeonChains.lua
+Database\ProfessionQuests.lua
 Database\QuestieData.lua
 Database\ExcludedQuests.lua
 Database\VanillaQuests.lua

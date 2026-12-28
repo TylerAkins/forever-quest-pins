@@ -123,6 +123,7 @@ local function QuestieDataFixture(options)
         end,
     }
     debugprofilestop = function() return os.clock() * 1000 end
+    assert(loadfile("Database/ProfessionQuests.lua"))("ForeverQuestPins", ns)
     assert(loadfile("Database/QuestieData.lua"))("ForeverQuestPins", ns)
     return ns
 end
@@ -2009,6 +2010,33 @@ assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
             assert(ns.IsQuestAvailable(4,{requireSkill=164}) == true)
 
 end
+cases["quest_info_runtime.required_profession_ignores_matching_spell_ids"] = function()
+dofile("tests/fixtures/quest_info.lua")
+
+            ns.options={showRepeatable=true,showSeasonal=true,showWarEffort=true,showTrivial=true}
+            UnitRace=function() return 'Human','Human',1 end
+            UnitClass=function() return 'Warrior','WARRIOR',1 end
+            UnitFactionGroup=function() return 'Alliance' end
+            UnitLevel=function() return 13 end
+            -- Two-Handed Axes (197) and Two-Handed Swords (202) share IDs with
+            -- profession skill lines and must not stand in for Tailoring or Engineering.
+            IsPlayerSpell=function(spellID) return spellID == 197 or spellID == 202 or spellID == 9788 end
+            IsSpellKnown=function(spellID) return spellID == 197 or spellID == 202 end
+            GetProfessions=function() return 1 end
+            GetProfessionInfo=function()
+                return 'Blacksmithing',nil,1,75,nil,nil,164
+            end
+
+assert(loadfile("Eligibility.lua"))("ForeverQuestPins", ns)
+
+            local tailoring, tailoringReason = ns.IsQuestAvailable(1,{requireSkill=197})
+            assert(tailoring == false and tailoringReason == 'profession')
+            local engineering, engineeringReason = ns.IsQuestAvailable(1,{requireSkill=202})
+            assert(engineering == false and engineeringReason == 'profession')
+            assert(ns.IsQuestAvailable(1,{requireSkill=164}) == true)
+            assert(ns.IsQuestAvailable(1,{requireSkill=9788}) == true)
+
+end
 cases["quest_info_runtime.test_skyborne_race_restrictions_filter_the_opposite_faction"] = function()
 dofile("tests/fixtures/quest_info.lua")
 
@@ -2267,6 +2295,69 @@ assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
             frame.OnEvent(frame, 'PLAYER_REGEN_DISABLED')
             frame.OnEvent(frame, 'PLAYER_REGEN_ENABLED')
             assert(tracker.alpha == 0 and tracker.collapsed == true)
+
+end
+cases["quest_info_runtime.tracker_hides_and_restores_without_a_secure_path"] = function()
+
+            ns = {hideTracker=true}
+            function ns.GetOption() return ns.hideTracker end
+            function CreateFrame()
+                frame = {}
+                function frame:SetScript(name, fn) self[name] = fn end
+                function frame:RegisterEvent() end
+                return frame
+            end
+            inCombat = false
+            function UnitAffectingCombat() return inCombat end
+            CreateSecureDelegate = nil
+            securecallfunction = nil
+            assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+            tracker = {alpha=0.65, collapsed=false}
+            function tracker:GetAlpha() return self.alpha end
+            function tracker:SetAlpha(alpha) self.alpha = alpha end
+            ObjectiveTrackerFrame = tracker
+
+assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
+
+            frame.OnEvent(frame, 'PLAYER_REGEN_DISABLED')
+            assert(tracker.alpha == 0)
+            frame.OnEvent(frame, 'PLAYER_REGEN_ENABLED')
+            assert(tracker.alpha == 0.65)
+
+end
+cases["quest_info_runtime.failed_tracker_restore_stays_pending_and_retries"] = function()
+
+            ns = {hideTracker=true}
+            function ns.GetOption() return ns.hideTracker end
+            function CreateFrame()
+                frame = {}
+                function frame:SetScript(name, fn) self[name] = fn end
+                function frame:RegisterEvent() end
+                return frame
+            end
+            inCombat = false
+            function UnitAffectingCombat() return inCombat end
+            assert(loadfile("SecureCalls.lua"))("ForeverQuestPins", ns)
+            tracker = {alpha=0.65, failRestore=false}
+            function tracker:GetAlpha() return self.alpha end
+            function tracker:SetAlpha(alpha)
+                if self.failRestore and alpha > 0 then
+                    self.failRestore = false
+                    error('restore refused')
+                end
+                self.alpha = alpha
+            end
+            ObjectiveTrackerFrame = tracker
+
+assert(loadfile("Core.lua"))("ForeverQuestPins", ns)
+
+            frame.OnEvent(frame, 'PLAYER_REGEN_DISABLED')
+            assert(tracker.alpha == 0)
+            tracker.failRestore = true
+            frame.OnEvent(frame, 'PLAYER_REGEN_ENABLED')
+            assert(tracker.alpha == 0, 'a failed restore must keep the tracker state')
+            frame.OnUpdate(frame, 0.5)
+            assert(tracker.alpha == 0.65, 'the pending restore must retry')
 
 end
 cases["quest_info_runtime.test_disabling_option_during_combat_restores_tracker"] = function()
@@ -8617,6 +8708,19 @@ cases["questiedata_runtime.builds_records_and_map_index"] = function()
     assert(record.isInstanceQuest == true)
     assert(record.startsFromItem == nil)
     assert(ns.ByMap[1429][1] == 1)
+end
+
+cases["questiedata_runtime.fills_missing_profession_requirement"] = function()
+    local ns = QuestieDataFixture({
+        quests = {
+            [8193] = QuestieQuest({ requiredSkill = nil }),
+            [384] = QuestieQuest({ requiredSkill = nil }),
+            [101] = QuestieQuest({ requiredSkill = { 164, 1 } }),
+        },
+    })
+    assert(ns.Quests[8193].requireSkill == 356, "Master Angler requires Fishing")
+    assert(ns.Quests[384].requireSkill == nil, "Beer Basted Boar Ribs stays open to all")
+    assert(ns.Quests[101].requireSkill == 164, "QuestieDB requiredSkill wins")
 end
 
 cases["questiedata_runtime.item_start_uses_drop_spawn"] = function()
