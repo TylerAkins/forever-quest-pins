@@ -2,6 +2,10 @@
 
 Notable changes to Forever Quest Pins. Numbered releases use `v*` tags. Builds from `main` are available as commit-specific GitHub Actions artifacts for testing.
 
+## 1.5.7 - 2027-01-01
+
+- Update dungeon quests and pre-quest chains from ForeverDungeonJournal 4.0.3, adding new Dire Maul and Scholomance quests, correcting start locations, and marking more pre-quest steps as dungeon quests.
+
 ## 1.5.6 - 2026-12-27
 
 - Restore the quest tracker after combat when **Hide quest tracker in combat** is enabled, retrying a failed restore instead of leaving the tracker hidden.

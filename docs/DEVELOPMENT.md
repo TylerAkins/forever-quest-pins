@@ -77,7 +77,7 @@ Quest Finder's Loremaster bar counts quests assigned to the selected zone, inclu
 
 Quest Finder caches each built entry list by tab, zone, dungeon, **Show all**, expanded dungeon groups, and whether search is active. Quest, level, skill, and zone events clear the cache. The scroll position survives a quest-event refresh and resets only when the tab, zone, dungeon, or **Show all** changes. The all-zones available list stops at 800 rows and starts with a notice that reports the full total.
 
-`Database/DungeonChains.lua` comes from a local ForeverDungeonJournal install, not QuestieDB. It carries each dungeon's quest list, the required pre-quest chain, and the journal's start coordinates. Regenerate it after a journal update:
+`Database/DungeonChains.lua` comes from a local ForeverDungeonJournal install, not QuestieDB. It carries each dungeon's quest list, the required pre-quest chain, and the journal's start coordinates. The checked-in file is from ForeverDungeonJournal 4.0.3. Regenerate it after a journal update:
 
 ```bash
 luajit tools/generate-dungeon-chains.lua \
